@@ -195,6 +195,11 @@ class RelayOutboxEventsTest {
             assertEquals(1, output2.failedCount)
             assertEquals(OutboxStatus.FAILED, findOutboxStatus(record.id))
             assertEquals(2, findOutboxRetryCount(record.id))
+            val failureType = PostgresTestDatabase.ownerDsl()
+                .select(OUTBOX.ERROR_MESSAGE).from(OUTBOX).where(OUTBOX.ID.eq(record.id))
+                .fetchOne(OUTBOX.ERROR_MESSAGE)
+            assertTrue(failureType != null && failureType.matches(Regex("[A-Za-z_][A-Za-z0-9_]*(?::[A-Z_]+)?")))
+            assertTrue(failureType?.contains("domain-events-missing-topic") == false)
         } finally {
             relay.close()
             brokenFactory.close()

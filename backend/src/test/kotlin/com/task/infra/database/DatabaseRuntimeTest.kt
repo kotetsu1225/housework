@@ -63,7 +63,7 @@ class DatabaseRuntimeTest {
         assertEquals(0, schema.migrated)
         assertEquals(1, schema.validated)
         assertEquals(listOf("owner-test", "app-test"), configurations.map { it.username })
-        assertEquals(listOf(1, 3), configurations.map { it.maximumPoolSize })
+        assertEquals(listOf(1, 1), configurations.map { it.maximumPoolSize })
         assertTrue(configurations.all { it.minimumIdle == 0 && it.idleTimeout == 60_000L && it.connectionTimeout == 5_000L })
         assertSame(pools[0], runtime.ownerDataSource)
         assertSame(pools[1], runtime.appDataSource)
@@ -135,19 +135,31 @@ class DatabaseRuntimeTest {
     }
 
     @Test
-    fun `pool override may shrink but never exceed the ADR connection cap`() {
-        val lowered = ConfigFactory.parseString("runtime.appMaximumPoolSize = 2").withFallback(db).resolve()
-        val sizes = mutableListOf<Int>()
-        DatabaseRuntime(RuntimeSettings(RuntimeMode.API, null, 8080), lowered, schema = FakeSchema(),
-            poolFactory = { config -> sizes.add(config.maximumPoolSize); RecordingPool() })
-            .use { runtime ->
-                runtime.start()
-                assertEquals(listOf(1, 2), sizes)
-            }
+    fun `explicit API app cap up to three remains possible but measured default is one`() {
+        for (chosen in listOf(1, 2, 3)) {
+            val explicit = ConfigFactory.parseString("runtime.appMaximumPoolSize = $chosen").withFallback(db).resolve()
+            val sizes = mutableListOf<Int>()
+            DatabaseRuntime(RuntimeSettings(RuntimeMode.API, null, 8080), explicit, schema = FakeSchema(),
+                poolFactory = { config -> sizes.add(config.maximumPoolSize); RecordingPool() })
+                .use { runtime ->
+                    runtime.start()
+                    assertEquals(listOf(1, chosen), sizes)
+                }
+        }
+    }
 
-        val over = ConfigFactory.parseString("runtime.ownerMaximumPoolSize = 2").withFallback(db).resolve()
-        val runtime = DatabaseRuntime(RuntimeSettings(RuntimeMode.API, null, 8080), over, schema = FakeSchema(),
-            poolFactory = { fail<HikariDataSource>("Oversized owner pool must not be created") })
-        assertThrows(IllegalArgumentException::class.java) { runtime.start() }
+    @Test
+    fun `invalid API and worker pool overrides are rejected before any pool creation`() {
+        for ((mode, role, override) in listOf(
+            Triple(RuntimeMode.API, null, "runtime.ownerMaximumPoolSize = 2"),
+            Triple(RuntimeMode.API, null, "runtime.appMaximumPoolSize = 4"),
+            Triple(RuntimeMode.API, null, "runtime.appMaximumPoolSize = 0"),
+            Triple(RuntimeMode.WORKER, WorkerRole.RELAY, "runtime.appMaximumPoolSize = 2"),
+        )) {
+            val over = ConfigFactory.parseString(override).withFallback(db).resolve()
+            val runtime = DatabaseRuntime(RuntimeSettings(mode, role, 8080), over, schema = FakeSchema(),
+                poolFactory = { fail<HikariDataSource>("Oversized pool must not be created") })
+            assertThrows(IllegalArgumentException::class.java) { runtime.start() }
+        }
     }
 }

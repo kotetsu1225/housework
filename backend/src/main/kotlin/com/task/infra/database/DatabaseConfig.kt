@@ -102,11 +102,12 @@ internal class DatabaseRuntime(
                 maxLifetime = 1_800_000
                 connectionTimeout = 30_000
             } else {
-                // Approved ADR initial connection budget: API owner 1/app 3; each private worker 1+1.
-                // Only allow a smaller override here. Increasing needs a budget/DB re-review (#123/#124).
+                // #123 measured session pool per role=15, 70% rollout cap=10:
+                // API app default1, owner1 and workers1+1. API app upper bound3
+                // remains explicit-only, with #124 measured plan guards before deployment.
                 val approvedMax = if (appRole && settings.mode == RuntimeMode.API) 3 else 1
                 val overridePath = if (appRole) "runtime.appMaximumPoolSize" else "runtime.ownerMaximumPoolSize"
-                val chosen = if (dbConfig.hasPath(overridePath)) dbConfig.getInt(overridePath) else approvedMax
+                val chosen = if (dbConfig.hasPath(overridePath)) dbConfig.getInt(overridePath) else 1
                 require(chosen in 1..approvedMax) { "$overridePath exceeds the ADR connection budget" }
                 maximumPoolSize = chosen
                 minimumIdle = 0

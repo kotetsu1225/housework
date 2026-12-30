@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.util.UUID
+import java.time.Instant
 
 /**
  * issue #49 の受け入れ条件を実DBで確かめる。
@@ -39,6 +40,27 @@ class OutboxTenantTest {
             .set(TENANTS.EMAIL, email)
             .execute()
         return tenantId
+    }
+
+    @Test
+    fun `owner relay aggregate counts failed and oldest pending across tenants without exposing rows`() {
+        val owner = PostgresTestDatabase.ownerDsl()
+        val now = Instant.parse("2027-01-01T00:00:00Z")
+        val a = createTenant("A", "aggregate-a@example.com")
+        val b = createTenant("B", "aggregate-b@example.com")
+        fun save(tenant: TenantId, status: OutboxStatus, age: Long) {
+            outboxRepository.save(OutboxRecord.create(tenant, "AggregateTest", "TaskDefinition",
+                UUID.randomUUID(), "{}").copy(status = status, createdAt = now.minusSeconds(age)), owner)
+        }
+        save(a, OutboxStatus.PENDING, 301)
+        save(b, OutboxStatus.PENDING, 10)
+        save(b, OutboxStatus.FAILED, 600)
+        save(a, OutboxStatus.PUBLISHED, 900)
+        val snapshot = relayMetricsSnapshot(owner, 40)
+        assertEquals(1, snapshot.failed)
+        assertEquals(now.minusSeconds(301), snapshot.oldestPending)
+        assertTrue(snapshot.backendConnections > 0)
+        assertEquals(301.0, snapshot.samples(now)[1].value)
     }
 
     @Test

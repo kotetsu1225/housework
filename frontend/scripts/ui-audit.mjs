@@ -262,8 +262,15 @@ for (const pagePath of PAGES) {
   if (expectedHeading[pagePath] && !(await page.getByRole('heading', { level: 1, name: expectedHeading[pagePath], exact: true }).isVisible())) {
     errors.push(`期待した見出し「${expectedHeading[pagePath]}」が表示されていません`)
   }
-  if (expectedContent[pagePath] && !(await page.getByText(expectedContent[pagePath], { exact: true }).first().isVisible())) {
-    errors.push(`期待した mock データ「${expectedContent[pagePath]}」が表示されていません`)
+  if (expectedContent[pagePath]) {
+    // メンバー一覧は名前と役割を同じカードに表示するので、
+    // 名前だけの文字ノードではなく実操作できる詳細ボタンを厳密に確認する。
+    const content = pagePath === '/members'
+      ? page.getByRole('button', { name: 'たろうの詳細を見る', exact: true })
+      : page.getByText(expectedContent[pagePath], { exact: true }).first()
+    if (!(await content.isVisible())) {
+      errors.push(`期待した mock データ「${expectedContent[pagePath]}」が表示されていません`)
+    }
   }
   if (SHOT_DIR) {
     const name = pagePath === '/' ? 'home' : pagePath.replace(/^\//, '').replace(/\//g, '-')

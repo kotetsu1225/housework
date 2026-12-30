@@ -8,6 +8,27 @@ staging. Do not import or overwrite unknown resources. Obtain the actual approve
 plan after #120–123, compare every action and replacement, and store the review
 without secret material. Mock plan tests do not establish real IAM access.
 
+### Read-only inventory before any resource update
+
+On the owner's already-authorized computer/CLI, with an explicitly verified
+project (no implicit active-project guess), collect only restricted inventory:
+`gcloud projects describe "$PROJECT_ID"`, `gcloud billing projects describe
+"$PROJECT_ID"`, `gcloud services list --enabled --project "$PROJECT_ID"`,
+`gcloud storage buckets describe "gs://$STATE_BUCKET"`, Pub/Sub topics and
+subscriptions list in that project, Cloud Run services/jobs list in Tokyo,
+Artifact Registry repositories, Cloud Tasks queues and Scheduler jobs,
+budget list and current actual/forecast costs from Billing console. Do not
+list secret values, retrieve application credentials, or change config.
+Compare names and lifecycle to the checked-in base. Verify actual state
+bucket versioning, project number, backend configuration and state addresses
+with `terraform state list` only; don't print raw state.
+Review plan with `terraform plan -out=<private-local-path>` after owner
+approval for remote lock/read and authenticated context. Use `terraform show
+-json <private-local-path>` locally and summarize address/actions only; stop
+on any delete/replace, unknown import or unexpected billing/IAM change. Do not
+post plan file, state, account IDs or secrets publicly. Actual console
+inventory remains unverified (do not infer historical #69 apply is current).
+
 ## Bootstrap sequence
 
 1. Confirm budget and quotas, existing billing currency, free Supabase capacity,
@@ -46,10 +67,21 @@ without secret material. Mock plan tests do not establish real IAM access.
 JPY 500 project budget uses 50/80/100% notifications; not a limit. See ADR
 for gross Cloud Run spend-cap candidate JPY 500, net project + domain + external
 DB <= JPY 1000/month and weekly aggregate. No Cloud SQL, VPC connector, NAT,
-LB, min instances, or paid email assumption. The pinned provider schema does
-not yet have verified spend-cap support; require owner-approved manual console
-or Cloud Billing Budget API configuration and screenshots of scope/currency
-before production. Spend cap can pause API/worker/jobs and billing estimates
+LB, min instances, or paid email assumption. The [pinned google provider v8.4.0 budget argument reference](https://github.com/hashicorp/terraform-provider-google/blob/v8.4.0/website/docs/r/billing_budget.html.markdown#argument-reference)
+does not expose the Budget API spendCap field. Require separately owner-approved
+Console or Cloud Billing Budget API configuration and evidence before production.
+Keep Terraform-managed alerts-only budget; create a *separate* Cloud Run-only
+budget after confirming no matching cap already exists. The
+[API field contract](https://docs.cloud.google.com/billing/docs/how-to/budget-api-spend-cap)
+requires one verified production project and service `services/152E-C115-5142`
+([Cloud Run eligible service ID](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps)),
+month period, no credits, JPY 500 specified amount, current spend thresholds
+50/80/100%, enableProjectLevelRecipients=true, spendCap.inputState=CONFIGURED.
+A first-party billing account and the correct existing configureSpendCap
+permission are required; do not grant new permissions or duplicate cap
+without approval. List budgets first, retain scope/amount/status evidence
+without billing IDs or tokens; after approved creation, verify the distinct
+budget returns spendCap.outputState CONFIGURED. No API call performed here. Spend cap can pause API/worker/jobs and billing estimates
 can be delayed; do not automatically reset it. See
 [Cloud Run billing](https://docs.cloud.google.com/run/docs/configuring/billing-settings)
 and [spend caps](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps).

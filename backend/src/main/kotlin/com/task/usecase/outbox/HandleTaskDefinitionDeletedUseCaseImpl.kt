@@ -7,6 +7,7 @@ import com.task.domain.taskExecution.TaskExecutionRepository
 import com.task.infra.database.Database
 import com.task.infra.outbox.CompletedDomainEventRepository
 import com.task.infra.outbox.DomainEventSerializer
+import com.task.infra.outbox.OutboxRepository
 import org.jooq.DSLContext
 import org.slf4j.LoggerFactory
 import java.time.Instant
@@ -25,6 +26,7 @@ class HandleTaskDefinitionDeletedUseCaseImpl @Inject constructor(
     private val database: Database,
     private val completedDomainEventRepository: CompletedDomainEventRepository,
     private val taskExecutionRepository: TaskExecutionRepository,
+    private val outboxRepository: OutboxRepository,
 ) : HandleTaskDefinitionDeletedUseCase {
 
     private val logger = LoggerFactory.getLogger(this::class.java)
@@ -39,14 +41,23 @@ class HandleTaskDefinitionDeletedUseCaseImpl @Inject constructor(
         input: HandleTaskDefinitionDeletedUseCase.Input,
         session: DSLContext,
     ): HandleTaskDefinitionDeletedUseCase.Output {
-        if (completedDomainEventRepository.exists(input.eventId, session)) {
+        // 属性とJSONの eventId の食い違いは処理済みイベントであっても拒否する。
+        require(DomainEventSerializer.extractEventId(input.payload) == input.eventId) {
+            "Event ID does not match payload"
+        }
+        val event = DomainEventSerializer.deserializeTaskDefinitionDeleted(input.payload)
+        // tenantはpayloadではなくoutboxのエンベロープで運ぶ。偽のtenantが先にPKを予約し、
+        // 正しいtenantのイベントを妨げることを防ぐ。通常SELECTなのでリレーのFOR UPDATEと競合しない。
+        require(outboxRepository.matchesSource(
+            input.tenantId, EVENT_TYPE, "TaskDefinition", event.taskDefinitionId.value, input.payload, session
+        )) { "Event does not match its source outbox record" }
+
+        if (!completedDomainEventRepository.claim(input.eventId, EVENT_TYPE, input.tenantId, session)) {
             logger.info("Event already processed: ${input.eventId}")
             return HandleTaskDefinitionDeletedUseCase.Output(
                 HandleTaskDefinitionDeletedUseCase.Outcome.ALREADY_PROCESSED
             )
         }
-
-        val event = DomainEventSerializer.deserializeTaskDefinitionDeleted(input.payload)
 
         val executions = taskExecutionRepository.findByDefinitionId(event.taskDefinitionId, session)
             ?: emptyList()
@@ -96,7 +107,6 @@ class HandleTaskDefinitionDeletedUseCaseImpl @Inject constructor(
             }
         }
 
-        completedDomainEventRepository.save(input.eventId, EVENT_TYPE, input.tenantId, session)
         logger.info("Successfully processed event: ${input.eventId}")
 
         return HandleTaskDefinitionDeletedUseCase.Output(HandleTaskDefinitionDeletedUseCase.Outcome.PROCESSED)

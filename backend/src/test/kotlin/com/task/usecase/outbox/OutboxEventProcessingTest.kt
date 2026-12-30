@@ -5,15 +5,18 @@ import com.task.domain.taskDefinition.ScheduledTimeRange
 import com.task.domain.taskDefinition.TaskDefinition
 import com.task.domain.taskDefinition.TaskDefinitionDescription
 import com.task.domain.taskDefinition.TaskDefinitionName
+import com.task.domain.taskDefinition.TaskDefinitionId
 import com.task.domain.taskDefinition.TaskSchedule
 import com.task.domain.taskDefinition.TaskScope
 import com.task.domain.taskDefinition.event.TaskDefinitionDeleted
 import com.task.domain.taskExecution.TaskExecution
+import com.task.domain.taskExecution.TaskExecutionRepository
 import com.task.domain.tenant.TenantId
 import com.task.infra.database.Database
 import com.task.infra.database.DatabaseWithoutRLS
 import com.task.infra.database.jooq.tables.references.COMPLETED_DOMAIN_EVENTS
 import com.task.infra.database.jooq.tables.references.OUTBOX
+import com.task.infra.outbox.CompletedDomainEventRepository
 import com.task.infra.outbox.CompletedDomainEventRepositoryImpl
 import com.task.infra.outbox.DomainEventSerializer
 import com.task.infra.outbox.OutboxRecord
@@ -23,15 +26,21 @@ import com.task.infra.taskDefinition.TaskDefinitionRepositoryImpl
 import com.task.infra.taskExecution.TaskExecutionRepositoryImpl
 import com.task.support.PostgresTestDatabase
 import com.task.support.TestFixtures
+import org.jooq.DSLContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * issue #61の受け入れ条件を実DB(Testcontainers)で確かめる(Pub/Subエミュレータは使わない)。
@@ -53,7 +62,7 @@ class OutboxEventProcessingTest {
     private val outboxRepository = OutboxRepositoryImpl()
 
     private val handleTaskDefinitionDeletedUseCase: HandleTaskDefinitionDeletedUseCase =
-        HandleTaskDefinitionDeletedUseCaseImpl(database, completedDomainEventRepository, taskExecutionRepository)
+        HandleTaskDefinitionDeletedUseCaseImpl(database, completedDomainEventRepository, taskExecutionRepository, outboxRepository)
     private val outboxEventProcessor = OutboxEventProcessor(handleTaskDefinitionDeletedUseCase)
     private val processOutboxEventsUseCase: ProcessOutboxEventsUseCase =
         ProcessOutboxEventsUseCaseImpl(database, databaseWithoutRLS, outboxRepository, outboxEventProcessor)
@@ -125,6 +134,20 @@ class OutboxEventProcessingTest {
         return DomainEventSerializer.serialize(event)
     }
 
+    private fun enqueueSource(fixture: TenantFixture, payload: String): OutboxRecord {
+        val record = OutboxRecord.create(
+            tenantId = fixture.tenantId,
+            eventType = "TaskDefinitionDeleted",
+            aggregateType = "TaskDefinition",
+            aggregateId = fixture.definition.id.value,
+            payload = payload,
+        )
+        PostgresTestDatabase.inTenantTransaction(fixture.tenantId) { session ->
+            outboxRepository.save(record, session)
+        }
+        return record
+    }
+
     private fun reloadExecution(tenantId: TenantId, execution: TaskExecution): TaskExecution {
         return PostgresTestDatabase.inTenantTransaction(tenantId) { session ->
             taskExecutionRepository.findById(execution.id, session)
@@ -144,6 +167,7 @@ class OutboxEventProcessingTest {
 
         val payload = buildDeletedPayload(tenantA.definition)
         val eventId = DomainEventSerializer.extractEventId(payload)
+        enqueueSource(tenantA, payload)
 
         val output = handleTaskDefinitionDeletedUseCase.execute(
             HandleTaskDefinitionDeletedUseCase.Input(eventId, tenantA.tenantId, payload)
@@ -173,6 +197,7 @@ class OutboxEventProcessingTest {
         val tenantA = setUpTenantWithExecutions("佐藤家", "花子", "sato-idempotent@example.com")
         val payload = buildDeletedPayload(tenantA.definition)
         val eventId = DomainEventSerializer.extractEventId(payload)
+        enqueueSource(tenantA, payload)
 
         val firstOutput = handleTaskDefinitionDeletedUseCase.execute(
             HandleTaskDefinitionDeletedUseCase.Input(eventId, tenantA.tenantId, payload)
@@ -189,6 +214,114 @@ class OutboxEventProcessingTest {
         val cancelledAfterSecond = reloadExecution(tenantA.tenantId, tenantA.inProgress) as TaskExecution.Cancelled
         assertEquals(cancelledAfterFirst.cancelledAt, cancelledAfterSecond.cancelledAt)
         assertEquals(1, completedDomainEventCount(eventId))
+    }
+
+    @Test
+    fun `2つの独立transactionで同じeventを受信しても業務処理は1回だけ実行される`() {
+        val family = setUpTenantWithExecutions("並行家", "太郎", "concurrent@example.com")
+        val payload = buildDeletedPayload(family.definition)
+        enqueueSource(family, payload)
+        val input = HandleTaskDefinitionDeletedUseCase.Input(
+            DomainEventSerializer.extractEventId(payload), family.tenantId, payload
+        )
+        val firstLookupEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val secondClaimStarted = CountDownLatch(1)
+        val lookups = AtomicInteger()
+        val claimAttempts = AtomicInteger()
+        val synchronizedRepository = object : TaskExecutionRepository by taskExecutionRepository {
+            override fun findByDefinitionId(definitionId: TaskDefinitionId, session: DSLContext): List<TaskExecution>? {
+                if (lookups.incrementAndGet() == 1) {
+                    firstLookupEntered.countDown()
+                    check(releaseFirst.await(10, TimeUnit.SECONDS))
+                }
+                return taskExecutionRepository.findByDefinitionId(definitionId, session)
+            }
+        }
+        val recordingClaim = object : CompletedDomainEventRepository by completedDomainEventRepository {
+            override fun claim(eventId: UUID, eventType: String, tenantId: TenantId, session: DSLContext): Boolean {
+                if (claimAttempts.incrementAndGet() == 2) secondClaimStarted.countDown()
+                return completedDomainEventRepository.claim(eventId, eventType, tenantId, session)
+            }
+        }
+        val handler = HandleTaskDefinitionDeletedUseCaseImpl(database, recordingClaim, synchronizedRepository, outboxRepository)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val first = executor.submit<HandleTaskDefinitionDeletedUseCase.Output> { handler.execute(input) }
+            assertTrue(firstLookupEntered.await(10, TimeUnit.SECONDS))
+            val second = executor.submit<HandleTaskDefinitionDeletedUseCase.Output> { handler.execute(input) }
+            assertTrue(secondClaimStarted.await(10, TimeUnit.SECONDS))
+            releaseFirst.countDown()
+
+            assertEquals(HandleTaskDefinitionDeletedUseCase.Outcome.PROCESSED, first.get(10, TimeUnit.SECONDS).outcome)
+            assertEquals(HandleTaskDefinitionDeletedUseCase.Outcome.ALREADY_PROCESSED, second.get(10, TimeUnit.SECONDS).outcome)
+            assertEquals(1, lookups.get())
+            assertEquals(1, completedDomainEventCount(input.eventId))
+            assertTrue(reloadExecution(family.tenantId, family.notStarted) is TaskExecution.Cancelled)
+            assertTrue(reloadExecution(family.tenantId, family.inProgress) is TaskExecution.Cancelled)
+        } finally {
+            releaseFirst.countDown()
+            executor.shutdown()
+            check(executor.awaitTermination(20, TimeUnit.SECONDS)) { "Concurrent event test did not finish" }
+        }
+    }
+
+    @Test
+    fun `予約後の処理途中で失敗すると予約と業務更新がrollbackされ再配信で処理できる`() {
+        val family = setUpTenantWithExecutions("再試行家", "太郎", "retry@example.com")
+        val payload = buildDeletedPayload(family.definition)
+        enqueueSource(family, payload)
+        val input = HandleTaskDefinitionDeletedUseCase.Input(
+            DomainEventSerializer.extractEventId(payload), family.tenantId, payload
+        )
+        val brokenRepository = object : TaskExecutionRepository by taskExecutionRepository {
+            override fun update(taskExecution: TaskExecution, session: DSLContext): TaskExecution {
+                taskExecutionRepository.update(taskExecution, session)
+                throw IllegalStateException("test fault after write")
+            }
+        }
+        val brokenHandler = HandleTaskDefinitionDeletedUseCaseImpl(
+            database, completedDomainEventRepository, brokenRepository, outboxRepository
+        )
+        assertThrows(IllegalStateException::class.java) { brokenHandler.execute(input) }
+        assertEquals(0, completedDomainEventCount(input.eventId))
+        assertTrue(reloadExecution(family.tenantId, family.notStarted) is TaskExecution.NotStarted)
+        assertTrue(reloadExecution(family.tenantId, family.inProgress) is TaskExecution.InProgress)
+
+        assertEquals(HandleTaskDefinitionDeletedUseCase.Outcome.PROCESSED, handleTaskDefinitionDeletedUseCase.execute(input).outcome)
+        assertEquals(1, completedDomainEventCount(input.eventId))
+        assertTrue(reloadExecution(family.tenantId, family.notStarted) is TaskExecution.Cancelled)
+        assertTrue(reloadExecution(family.tenantId, family.inProgress) is TaskExecution.Cancelled)
+    }
+
+    @Test
+    fun `誤tenantやpayloadとattributeの不一致は先に到着しても正しいeventを妨げない`() {
+        val familyA = setUpTenantWithExecutions("A家", "太郎", "wrong-tenant-a@example.com")
+        val familyB = setUpTenantWithExecutions("B家", "次郎", "wrong-tenant-b@example.com")
+        val payload = buildDeletedPayload(familyA.definition)
+        enqueueSource(familyA, payload)
+        val eventId = DomainEventSerializer.extractEventId(payload)
+        val forgedId = UUID.randomUUID()
+        val mismatchedTenant = HandleTaskDefinitionDeletedUseCase.Input(eventId, familyB.tenantId, payload)
+        val mismatchedEventId = HandleTaskDefinitionDeletedUseCase.Input(forgedId, familyA.tenantId, payload)
+        val tampered = payload.replace(familyA.definition.id.value.toString(), familyB.definition.id.value.toString())
+        assertNotEquals(payload, tampered)
+        assertThrows(IllegalArgumentException::class.java) { handleTaskDefinitionDeletedUseCase.execute(mismatchedTenant) }
+        assertThrows(IllegalArgumentException::class.java) { handleTaskDefinitionDeletedUseCase.execute(mismatchedEventId) }
+        assertThrows(IllegalArgumentException::class.java) {
+            handleTaskDefinitionDeletedUseCase.execute(HandleTaskDefinitionDeletedUseCase.Input(eventId, familyA.tenantId, tampered))
+        }
+        assertEquals(0, completedDomainEventCount(eventId))
+        assertEquals(0, completedDomainEventCount(forgedId))
+        assertTrue(reloadExecution(familyA.tenantId, familyA.notStarted) is TaskExecution.NotStarted)
+        assertTrue(reloadExecution(familyB.tenantId, familyB.notStarted) is TaskExecution.NotStarted)
+
+        val correct = HandleTaskDefinitionDeletedUseCase.Input(eventId, familyA.tenantId, payload)
+        assertEquals(HandleTaskDefinitionDeletedUseCase.Outcome.PROCESSED, handleTaskDefinitionDeletedUseCase.execute(correct).outcome)
+        assertThrows(IllegalArgumentException::class.java) { handleTaskDefinitionDeletedUseCase.execute(mismatchedTenant) }
+        assertEquals(1, completedDomainEventCount(eventId))
+        assertTrue(reloadExecution(familyA.tenantId, familyA.notStarted) is TaskExecution.Cancelled)
+        assertTrue(reloadExecution(familyB.tenantId, familyB.notStarted) is TaskExecution.NotStarted)
     }
 
     @Test

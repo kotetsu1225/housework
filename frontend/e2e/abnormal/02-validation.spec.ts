@@ -2,13 +2,13 @@
  * 異常系: 入力バリデーション（タスク・メンバー）と存在しないデータ
  */
 import { test, expect } from '@playwright/test'
-import { setupMember, useSession, createTask, uniq, type TestMember } from '../helpers'
+import { setupFamily, setupFamilyMember, useSession, createTask, uniq, todayJst, type TestMember } from '../helpers'
 
 test.describe('異常系 / 入力バリデーション', () => {
   let me: TestMember
 
   test.beforeEach(async ({ page, request }) => {
-    me = await setupMember(request, { prefix: 'val' })
+    me = await setupFamily(request, { prefix: 'val' })
     await useSession(page, me)
   })
 
@@ -41,8 +41,8 @@ test.describe('異常系 / 入力バリデーション', () => {
     await page.goto('/tasks/list')
     await page.getByRole('button', { name: `${name}を編集` }).click()
     const dialog = page.getByRole('dialog')
-    await dialog.getByLabel('開始日').fill('2026-10-10')
-    await dialog.getByLabel('終了日（任意）').fill('2026-10-01')
+    await dialog.getByLabel('開始日').fill(todayJst(2))
+    await dialog.getByLabel('終了日（任意）').fill(todayJst(1))
     await dialog.getByRole('button', { name: '更新' }).click()
     await expect(dialog.getByRole('alert')).toContainText('startDateはendDateより前である必要があります')
     await expect(dialog).toBeVisible()
@@ -52,7 +52,7 @@ test.describe('異常系 / 入力バリデーション', () => {
     await page.goto('/members')
     await page.getByRole('button', { name: '追加' }).click()
     const dialog = page.getByRole('dialog')
-    await dialog.getByLabel('名前').fill(uniq('short'))
+    await dialog.getByLabel('名前', { exact: true }).fill(uniq('short'))
     await dialog.getByLabel('メールアドレス').fill('short@example.com')
     await dialog.getByLabel('パスワード').fill('1234567')
     await expect(dialog.getByRole('button', { name: '追加' })).toBeDisabled()
@@ -62,12 +62,12 @@ test.describe('異常系 / 入力バリデーション', () => {
     await expect(dialog.getByRole('button', { name: '追加' })).toBeDisabled()
   })
 
-  test('A-VAL-5 メンバー追加: 既存の名前だとサーバーエラーがモーダル内に表示され、モーダルは閉じない', async ({ page, request }) => {
-    const existing = await setupMember(request, { prefix: 'exists' })
+  test('A-VAL-5 メンバー追加: 同一家族の既存の名前だとサーバーエラーがモーダル内に表示され、モーダルは閉じない', async ({ page, request }) => {
+    const existing = await setupFamilyMember(request, me, { prefix: 'exists' })
     await page.goto('/members')
     await page.getByRole('button', { name: '追加' }).click()
     const dialog = page.getByRole('dialog')
-    await dialog.getByLabel('名前').fill(existing.name)
+    await dialog.getByLabel('名前', { exact: true }).fill(existing.name)
     await dialog.getByLabel('メールアドレス').fill(`x-${existing.name}@example.com`)
     await dialog.getByLabel('パスワード').fill('password123')
     await dialog.getByRole('button', { name: '追加' }).click()
@@ -87,7 +87,7 @@ test.describe('異常系 / 入力バリデーション', () => {
     await page.getByRole('button', { name: '追加' }).click()
     const dialog = page.getByRole('dialog')
     const name = uniq('妹')
-    await dialog.getByLabel('名前').fill(name)
+    await dialog.getByLabel('名前', { exact: true }).fill(name)
     await dialog.getByLabel('メールアドレス').fill(`${name}@example.com`)
     await dialog.getByLabel('パスワード').fill('password123')
     await expect(dialog.getByRole('button', { name: '追加' })).toBeEnabled()
@@ -98,10 +98,12 @@ test.describe('異常系 / 入力バリデーション', () => {
   })
 
   test('A-VAL-7 API: 不正な役割・空の名前・短いパスワードは 400', async ({ request }) => {
-    const base = { name: uniq('api'), email: 'api@example.com', familyRole: 'FATHER', password: 'password123' }
+    const base = { familyName: uniq('family'), name: uniq('api'), email: `${uniq('api')}@example.com`, familyRole: 'FATHER', password: 'password123' }
     const cases: Array<[string, Record<string, unknown>, RegExp]> = [
       ['role', { ...base, familyRole: 'UNCLE' }, /Invalid family role/],
       ['name', { ...base, name: '   ' }, /名前は必須/],
+      ['family-name', { ...base, familyName: '   ' }, /家族名は必須/],
+      ['family-name-length', { ...base, familyName: 'x'.repeat(256) }, /家族名は255文字以内/],
       ['password', { ...base, password: '1234' }, /5文字以上/],
       ['email', { ...base, email: 'no-at-mark' }, /無効なメールアドレス形式/],
     ]
@@ -110,5 +112,23 @@ test.describe('異常系 / 入力バリデーション', () => {
       expect(res.status(), label).toBe(400)
       expect((await res.json()).error, label).toMatch(message)
     }
+  })
+
+  test('A-VAL-9 メンバー追加: 別家族のメールと重複すると409でモーダルを閉じない', async ({ page, request }) => {
+    const outside = await setupFamily(request, { prefix: 'outside' })
+    expect(outside.tenantId).not.toBe(me.tenantId)
+    await page.goto('/members')
+    await page.getByRole('button', { name: '追加' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('名前', { exact: true }).fill(uniq('duplicate-email'))
+    await dialog.getByLabel('メールアドレス').fill(outside.email)
+    await dialog.getByLabel('パスワード').fill('password123')
+    const response = page.waitForResponse((res) =>
+      new URL(res.url()).pathname === '/api/member/create' && res.request().method() === 'POST'
+    )
+    await dialog.getByRole('button', { name: '追加' }).click()
+    expect((await response).status()).toBe(409)
+    await expect(dialog.getByRole('alert')).toContainText('このメールアドレスは既に登録されています')
+    await expect(dialog).toBeVisible()
   })
 })

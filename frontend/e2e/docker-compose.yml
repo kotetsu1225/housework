@@ -1,0 +1,18 @@
+# Dedicated throwaway PostgreSQL. Never points at ports 5432/5433 or a user DB.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: housework_e2e
+      POSTGRES_PASSWORD: housework_e2e_owner_password
+      POSTGRES_DB: housework_e2e
+      TZ: Asia/Tokyo
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U housework_e2e -d housework_e2e"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

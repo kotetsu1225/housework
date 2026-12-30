@@ -2,13 +2,13 @@
  * 正常系: メンバー（追加・ランキング・詳細・完了履歴）
  */
 import { test, expect } from '@playwright/test'
-import { setupMember, useSession, createTask, findTodayExecution, authed, uniq, sectionBox, type TestMember } from '../helpers'
+import { setupFamily, setupFamilyMember, useSession, createTask, findTodayExecution, authed, uniq, sectionBox, type TestMember } from '../helpers'
 
 test.describe('正常系 / メンバー', () => {
   let me: TestMember
 
   test.beforeEach(async ({ page, request }) => {
-    me = await setupMember(request, { prefix: 'mem' })
+    me = await setupFamily(request, { prefix: 'mem' })
     await useSession(page, me)
   })
 
@@ -18,7 +18,7 @@ test.describe('正常系 / メンバー', () => {
     await page.getByRole('button', { name: '追加', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toContainText('新しいメンバーを追加')
-    await dialog.getByLabel('名前').fill(name)
+    await dialog.getByLabel('名前', { exact: true }).fill(name)
     // サーバーのメール検証は ASCII のみ許可（A-VAL-8 参照）
     await dialog.getByLabel('メールアドレス').fill(`${uniq('sis')}@example.com`)
     await dialog.getByLabel('パスワード').fill('password123')
@@ -32,7 +32,7 @@ test.describe('正常系 / メンバー', () => {
   })
 
   test('N-MEM-2 ランキングは今日の獲得ポイント順で並ぶ', async ({ page, request }) => {
-    const rival = await setupMember(request, { prefix: 'rival', role: 'BROTHER' })
+    const rival = await setupFamilyMember(request, me, { prefix: 'rival', role: 'BROTHER' })
     const name = uniq('稼ぐ')
     await createTask(request, me, { name, point: 40 })
     const exec = await findTodayExecution(request, me, name)

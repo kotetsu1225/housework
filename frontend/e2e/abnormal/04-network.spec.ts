@@ -2,7 +2,7 @@
  * 異常系: 通信エラー（API 到達不能・サーバーエラー）からの表示と回復
  */
 import { test, expect } from '@playwright/test'
-import { setupMember, useSession, createTask, uniq, type TestMember } from '../helpers'
+import { setupFamily, useSession, createTask, uniq, type TestMember } from '../helpers'
 
 /**
  * API だけに一致するパターン。
@@ -15,7 +15,7 @@ test.describe('異常系 / 通信エラー', () => {
   let me: TestMember
 
   test.beforeEach(async ({ page, request }) => {
-    me = await setupMember(request, { prefix: 'net' })
+    me = await setupFamily(request, { prefix: 'net' })
     await useSession(page, me)
   })
 

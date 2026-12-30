@@ -4,15 +4,15 @@
  * UI が防いでいる操作も、API を直接叩いて「サーバー側でも拒否されること」を確認する。
  */
 import { test, expect } from '@playwright/test'
-import { setupMember, useSession, createTask, findTodayExecution, buildTaskRequest, authed, uniq, todayJst, toMonthDayLabel, type TestMember } from '../helpers'
+import { setupFamily, setupFamilyMember, useSession, createTask, findTodayExecution, buildTaskRequest, authed, uniq, todayJst, toMonthDayLabel, type TestMember } from '../helpers'
 
 test.describe('異常系 / 権限', () => {
   let owner: TestMember
   let other: TestMember
 
   test.beforeEach(async ({ request }) => {
-    owner = await setupMember(request, { prefix: 'own' })
-    other = await setupMember(request, { prefix: 'oth', role: 'MOTHER' })
+    owner = await setupFamily(request, { prefix: 'own' })
+    other = await setupFamilyMember(request, owner, { prefix: 'oth', role: 'MOTHER' })
   })
 
   test('A-PERM-1 他人の個人タスクには編集・削除ボタンが出ず、詳細モーダルにも「編集」が無い', async ({ page, request }) => {
@@ -67,7 +67,7 @@ test.describe('異常系 / タスク実行の状態遷移', () => {
   let me: TestMember
 
   test.beforeEach(async ({ request }) => {
-    me = await setupMember(request, { prefix: 'st' })
+    me = await setupFamily(request, { prefix: 'st' })
   })
 
   test('A-STATE-1 担当者なしで開始しようとすると 400（担当者が1人以上必要）', async ({ request }) => {

@@ -4,7 +4,7 @@
  * 月表示カレンダーで単発タスクの日程を可視化
  */
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useCallback } from 'react'
 import { ChevronLeft, ChevronRight, User } from 'lucide-react'
 import {
   format,
@@ -59,14 +59,14 @@ export function TaskCalendar({
   const [currentMonth, setCurrentMonth] = useState(startOfMonth(new Date()))
 
   // スコープでフィルタリングするヘルパー
-  const filterByScope = (task: TaskDefinition) => {
+  const filterByScope = useCallback((task: TaskDefinition) => {
     if (filterScope === 'family' && task.scope !== 'FAMILY') return false
     if (filterScope === 'personal') {
       if (task.scope !== 'PERSONAL') return false
       if (selectedMemberId && task.ownerMemberId !== selectedMemberId) return false
     }
     return true
-  }
+  }, [filterScope, selectedMemberId])
 
   // 単発タスクを抽出
   const oneTimeTasks = useMemo(() => {
@@ -74,7 +74,7 @@ export function TaskCalendar({
       if (task.scheduleType !== 'ONE_TIME') return false
       return filterByScope(task)
     })
-  }, [tasks, filterScope, selectedMemberId])
+  }, [tasks, filterByScope])
 
   // 週次・月次の定期タスク（毎日は除外）
   const nonDailyRecurringTasks = useMemo(() => {
@@ -85,7 +85,7 @@ export function TaskCalendar({
       if (task.recurrence.patternType === 'DAILY') return false
       return filterByScope(task)
     })
-  }, [tasks, filterScope, selectedMemberId])
+  }, [tasks, filterByScope])
 
   // オーナーメンバーを取得するヘルパー
   const getOwner = (ownerMemberId: string | undefined) => {
@@ -185,7 +185,7 @@ export function TaskCalendar({
 
       {/* カレンダー本体 */}
       <div className="space-y-0">
-        {calendarWeeks.map((week, weekIndex) => (
+        {calendarWeeks.map((week) => (
           <div
             key={format(week[0], 'yyyy-MM-dd')}
             className={clsx('grid grid-cols-7 gap-0')}

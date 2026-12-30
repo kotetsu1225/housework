@@ -19,7 +19,8 @@ import java.time.Instant
 interface SendNotDailyTaskRemindersUseCase {
     data class Input(
         val tenantId: TenantId,
-        val now: Instant
+        val now: Instant,
+        val deadline: Instant? = null,
     )
 
     sealed class ExecutionResult {

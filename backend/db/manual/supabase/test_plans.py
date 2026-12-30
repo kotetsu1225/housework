@@ -11,12 +11,13 @@ def evidence():
         "backup_egress_measured_at_provider": True, "daily_backup_egress_bytes": 50_000_000,
         "other_monthly_egress_bytes": 1_000_000_000, "staging_monthly_egress_bytes": 500_000_000,
         "services": {
-            "api": {"max_instances": 2, "owner_pool_max": 1, "app_pool_max": 3, "min_idle": 0},
+            "api": {"max_instances": 2, "owner_pool_max": 1, "app_pool_max": 1, "min_idle": 0},
             **{k: {"max_instances": 1, "owner_pool_max": 1, "app_pool_max": 1, "min_idle": 0}
                for k in ("scheduler","relay","events")},
         },
         "rollout_multiplier": 2, "migration_backup_admin_connections": 4,
-        "available_direct_connections": 46, "available_pooler_client_connections": 46,
+        "available_direct_connections": 51, "available_pooler_client_connections": 200,
+        "available_pooler_per_user_db_connections":15,"migration_serialized_outside_rollout":True,
         "pg_compatible": True, "role_rls_pass": True, "data_api_denied": True,
         "tls_verified": True, "pooler_reuse_pass": True,
         "archive_counts_and_checksum_match": True, "restore_verified": True,
@@ -95,12 +96,12 @@ class ArchivePlanTest(unittest.TestCase):
 
 
 class EvidenceTest(unittest.TestCase):
-    def test_initial_adr_assumptions_pass_at_pool_and_backup_boundary(self):
+    def test_adjusted_adr_assumptions_pass_at_pool_and_backup_boundary(self):
         r=assess(evidence())
         self.assertTrue(r["ready"],r["blockers"])
         self.assertEqual(r["projected_egress_bytes"],3_050_000_000)  # 31-day month
-        self.assertEqual(r["stable_connections_including_jobs"],18)
-        self.assertEqual(r["rollout_connections_including_jobs"],32)
+        self.assertEqual(r["stable_connections_including_jobs"],14)
+        self.assertEqual(r["rollout_connections_including_jobs"],24)
 
     def test_warning_and_limit_boundaries(self):
         for key,val,msg in (
@@ -131,9 +132,19 @@ class EvidenceTest(unittest.TestCase):
 
     def test_pooler_and_backend_limits_are_both_checked(self):
         for k in ("available_direct_connections","available_pooler_client_connections"):
-            e=evidence();e[k]=45
+            e=evidence();e[k]=34
             self.assertFalse(assess(e)["ready"])
         e=evidence();e["services"]["api"]["min_idle"]=1
+        self.assertFalse(assess(e)["ready"])
+
+    def test_pooler_per_role_measured_limit_and_migration_serialization(self):
+        baseline=assess(evidence())
+        self.assertEqual(baseline["rollout_connections_by_runtime_role"],{"owner":10,"app":10})
+        e=evidence(); e["services"]["api"]["app_pool_max"]=3
+        self.assertTrue(any("app rollout" in x for x in assess(e)["blockers"]))
+        e=evidence();e["available_pooler_per_user_db_connections"]=14
+        self.assertFalse(assess(e)["ready"])
+        e=evidence();e["migration_serialized_outside_rollout"]=False
         self.assertFalse(assess(e)["ready"])
 
     def test_backup_digest_timestamp_and_rto(self):

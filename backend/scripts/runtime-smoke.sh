@@ -58,6 +58,13 @@ common=(
   -e MAIL_PROVIDER -e JWT_SECRET -e VAPID_PUBLIC_KEY -e VAPID_PRIVATE_KEY -e VAPID_SUBJECT
 )
 
+# Fake API queue configuration is validated, but no application request below creates a task.
+queue_test=(
+  -e OUTBOX_TASK_QUEUE=projects/ci-runtime-smoke/locations/asia-northeast1/queues/housework-outbox-relay
+  -e OUTBOX_RELAY_URI=https://relay.example.invalid
+  -e OUTBOX_TASK_INVOKER_EMAIL=runtime-smoke@example.iam.gserviceaccount.com
+)
+
 sql() {
   docker exec "$db" psql -v ON_ERROR_STOP=1 -At -U runtime_owner -d runtime_smoke -c "$1"
 }
@@ -69,12 +76,15 @@ expect_startup_failure() {
 }
 
 # API startup must not create an empty schema. Migration Job is the only startup that applies migrations.
-expect_startup_failure -e APP_RUNTIME_MODE=api
+expect_startup_failure -e APP_RUNTIME_MODE=api "${queue_test[@]}"
 test "$(sql "SELECT to_regclass('public.flyway_schema_history') IS NULL;")" = t
 
 # Migration-only process must ignore PORT entirely, exit successfully, and create the latest schema.
 timeout 120s docker run --rm --name "$job" "${common[@]}" -e APP_RUNTIME_MODE=migrate -e PORT=not-a-port "$image"
 test "$(sql "SELECT to_regclass('public.tenants') IS NOT NULL;")" = t
+test "$(sql "SELECT to_regclass('public.scheduled_notification_deliveries') IS NOT NULL;")" = t
+# Newly migrated schema must still refuse API startup with no queue configuration.
+expect_startup_failure -e APP_RUNTIME_MODE=api
 history_before="$(sql 'SELECT count(*) FROM public.flyway_schema_history WHERE success;')"
 test "$history_before" -gt 0
 
@@ -119,7 +129,7 @@ stop_gracefully() {
   docker rm "$name" >/dev/null
 }
 
-docker run -d --name "$api" "${common[@]}" -e APP_RUNTIME_MODE=api -e PORT=18080 "$image" >/dev/null
+docker run -d --name "$api" "${common[@]}" "${queue_test[@]}" -e APP_RUNTIME_MODE=api -e PORT=18080 "$image" >/dev/null
 wait_health "$api" 18080
 assert_http "$api" 18080 GET /health 200
 assert_http "$api" 18080 GET /api/member 401
@@ -135,18 +145,20 @@ for role in scheduler relay events; do
   assert_http "$worker" 18081 GET /api/member 404
   assert_http "$worker" 18081 POST /api/auth/login 404
   case "$role" in
-    scheduler) assert_http "$worker" 18081 POST /internal/events/pubsub 404 ;;
+    scheduler)
+      assert_http "$worker" 18081 POST /internal/events/pubsub 404
+      assert_http "$worker" 18081 POST /internal/jobs/daily-generation 400
+      assert_http "$worker" 18081 POST /internal/jobs/outbox-relay 404 ;;
     relay)
       assert_http "$worker" 18081 POST /internal/jobs/daily-generation 404
       assert_http "$worker" 18081 POST /internal/events/pubsub 404
-      ;;
+      # Empty synthetic outbox => successful bounded fallback, no Publisher/network access.
+      assert_http "$worker" 18081 POST /internal/jobs/outbox-relay 204 ;;
     events)
       assert_http "$worker" 18081 POST /internal/jobs/daily-generation 404
       assert_http "$worker" 18081 POST /internal/jobs/outbox-relay 404
-      # Actual productionComponents callback and Guice binding, not the #120
-      # placeholder. An empty wrapped push is invalid and must not be ACKed.
-      assert_http "$worker" 18081 POST /internal/events/pubsub 400
-      ;;
+      # Actual callback and Guice binding; an empty push is invalid and must not ACK.
+      assert_http "$worker" 18081 POST /internal/events/pubsub 400 ;;
   esac
   stop_gracefully "$worker"
 done

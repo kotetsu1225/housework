@@ -82,20 +82,26 @@ def assess(e):
     services = e.get("services")
     if not isinstance(services, dict) or set(services) != SERVICE_NAMES:
         raise ValueError("four exact Cloud Run service pool budgets required")
-    stable = 0
+    stable_by_role = {"owner":0,"app":0}
     for name, svc in services.items():
         if not isinstance(svc, dict):
             raise ValueError(f"invalid pool service: {name}")
-        stable += integer(svc.get("max_instances"), name + ".max_instances", min_value=1) * (
-            integer(svc.get("owner_pool_max"), name + ".owner_pool_max", min_value=1)
-            + integer(svc.get("app_pool_max"), name + ".app_pool_max", min_value=1)
-        )
+        instances=integer(svc.get("max_instances"), name + ".max_instances", min_value=1)
+        for role in stable_by_role:
+            stable_by_role[role] += instances * integer(svc.get(role+"_pool_max"), name+"."+role+"_pool_max", min_value=1)
         if integer(svc.get("min_idle"), name + ".min_idle") != 0:
             problems.append(f"{name} minIdle must be zero")
     multiplier = n("rollout_multiplier", 2)
     extra = n("migration_backup_admin_connections", 4)
+    stable=sum(stable_by_role.values())
     stable_with_jobs = stable + extra
     rollout = stable * multiplier + extra
+    per_role=n("available_pooler_per_user_db_connections", 1)
+    if not flag(e,"migration_serialized_outside_rollout"):
+        problems.append("owner migration must be serialized outside rollout")
+    for role, count in stable_by_role.items():
+        if count * multiplier * 10 > per_role * 7:
+            problems.append(f"{role} rollout pool budget exceeds 70% of per-user/database pooler backend limit")
     for limit_key in ("available_direct_connections", "available_pooler_client_connections"):
         limit = n(limit_key, 1)
         # Exact integer comparison avoids float rounding at the 70% boundary.
@@ -122,7 +128,7 @@ def assess(e):
     if digest(e.get("archive_sha256"), "archive_sha256") != digest(e.get("restored_archive_sha256"), "restored_archive_sha256"):
         problems.append("archive SHA256 mismatch")
     return {"ready": not problems, "blockers": problems, "projected_egress_bytes": projected,
-            "stable_connections_including_jobs": stable_with_jobs, "rollout_connections_including_jobs": rollout}
+            "stable_connections_including_jobs": stable_with_jobs, "rollout_connections_including_jobs": rollout, "rollout_connections_by_runtime_role": {role: count*multiplier for role,count in stable_by_role.items()}}
 
 
 def main():

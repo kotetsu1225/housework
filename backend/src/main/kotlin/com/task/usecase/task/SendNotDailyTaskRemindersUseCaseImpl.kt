@@ -56,25 +56,34 @@ class SendNotDailyTaskRemindersUseCaseImpl @Inject constructor(
 
             val subscriptionsByMember = pushSubscriptionRepository
                 .findActiveByMemberIds(targets.map { it.memberId }, session)
-                .associateBy { it.memberId }
+                .groupBy { it.memberId }
 
-            targets.mapNotNull { target ->
-                val subscription = subscriptionsByMember[target.memberId]
-                if (subscription == null) {
-                    logger.debug("購読なし: memberId=${target.memberId.value}")
-                    return@mapNotNull null
+            targets.flatMap { target ->
+                val subscriptions = subscriptionsByMember[target.memberId].orEmpty()
+                // Legacy previously picked one subscription. Worker addresses every active endpoint.
+                val selected = if (input.deadline == null) subscriptions.takeLast(1) else subscriptions
+                selected.map { subscription ->
+                    TenantPushNotificationDelivery.ScheduledMessage(
+                        memberId = target.memberId,
+                        subscription = subscription,
+                        title = "まもなくタスクの時間です！",
+                        items = target.tasks.map { TenantPushNotificationDelivery.Item("${it.executionId}@${it.scheduledStart}", "・${it.name.value}") },
+                    )
                 }
-                TenantPushNotificationDelivery.Message(
-                    memberId = target.memberId,
-                    subscription = subscription,
-                    title = "まもなくタスクの時間です！",
-                    body = target.taskNames.joinToString("\n") { "・${it.value}" },
-                )
             }
         }
 
-        // 2. 送信(トランザクションの外)と 3. 期限切れ購読の無効化
-        val failures = delivery.deliver(input.tenantId, messages)
+        val deadline = input.deadline
+        val failures = if (deadline == null) {
+            delivery.deliver(input.tenantId, messages.map { message ->
+                TenantPushNotificationDelivery.Message(
+                    message.memberId, message.subscription, message.title,
+                    message.items.joinToString("\n") { it.text },
+                )
+            })
+        } else {
+            delivery.deliverScheduled(input.tenantId, "reminder", messages, deadline)
+        }
         return if (failures.isEmpty()) {
             ExecutionResult.Success
         } else {

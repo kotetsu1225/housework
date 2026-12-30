@@ -97,6 +97,7 @@ dependencies {
     // Pub/Sub（issue #71。バージョンはBOMで固定する）
     implementation(platform("com.google.cloud:libraries-bom:26.89.0"))
     implementation("com.google.cloud:google-cloud-pubsub")
+    implementation("com.google.cloud:google-cloud-tasks")
 
     // Pub/Subエミュレータ（Testcontainers）。docker-compose.ymlのpubsub-emulatorと同じ
     // イメージ（gcr.io/google.com/cloudsdktool/google-cloud-cli:586.0.0-emulators）を使う。

@@ -8,6 +8,7 @@ import com.task.infra.config.RuntimeMode
 import com.task.infra.config.RuntimeSettings
 import com.task.infra.config.WorkerRole
 import com.task.infra.database.DatabaseConfig
+import com.task.infra.cloudtasks.OutboxWakeupEnqueuer
 import com.task.infra.database.DatabaseSchemaException
 import com.task.infra.pubsub.DomainEventSubscriber
 import com.task.infra.pubsub.PubSubClientFactory
@@ -27,9 +28,13 @@ import com.task.presentation.health
 import com.task.presentation.pushSubscriptions
 import com.task.presentation.configureWorkerRoutes
 import com.task.presentation.WorkerHandler
-import com.task.presentation.WorkerEndpoint
-import com.task.presentation.handlePubSubPush
 import com.task.presentation.unavailableWorkerHandler
+import com.task.presentation.handleSchedulerJob
+import com.task.presentation.handleRelayJob
+import com.task.presentation.handlePubSubPush
+import com.task.usecase.outbox.OutboxEventProcessor
+import com.task.scheduler.ScheduledJobDispatcher
+import com.task.scheduler.RelayJobDispatcher
 import com.task.scheduler.DailyTaskGenerationScheduler
 import com.task.scheduler.DailyNotCompletedTaskNotificationScheduler
 import com.task.scheduler.NotDailyTomorrowTaskNotificationScheduler
@@ -40,7 +45,6 @@ import com.task.usecase.task.SendDailyNotCompletedTaskNotificationsUseCase
 import com.task.usecase.task.SendNotDailyTomorrowTaskNotificationsUseCase
 import com.task.usecase.task.SendNotDailyTaskRemindersUseCase
 import com.task.usecase.outbox.ProcessOutboxEventsUseCase
-import com.task.usecase.outbox.OutboxEventProcessor
 import com.task.usecase.batch.TenantBatchRunner
 import com.task.usecase.outbox.RelayOutboxEventsUseCase
 import com.task.usecase.outbox.RelayOutboxEventsUseCaseImpl
@@ -138,6 +142,7 @@ internal class HttpRuntimeComponents(
     val startLegacy: Application.(RuntimeCleanup) -> Unit,
     val prepareRelayShutdown: Application.(RuntimeCleanup) -> Unit,
     val workerHandler: WorkerHandler = unavailableWorkerHandler,
+    val prepareApiShutdown: Application.(RuntimeCleanup) -> Unit = {},
 )
 
 private fun productionComponents(runtime: RuntimeSettings, config: Config) = HttpRuntimeComponents(
@@ -151,15 +156,17 @@ private fun productionComponents(runtime: RuntimeSettings, config: Config) = Htt
     jwtConfig = { attributes[guiceInjectorKey].getInstance(JwtConfig::class.java) },
     startLegacy = { cleanup -> startLegacyBackgroundJobs(cleanup) },
     prepareRelayShutdown = { cleanup -> registerPrivateRelayCleanup(cleanup) },
+    prepareApiShutdown = { cleanup ->
+        val enqueue = attributes[guiceInjectorKey].getInstance(OutboxWakeupEnqueuer::class.java)
+        if (enqueue is AutoCloseable) cleanup.add { enqueue.close() }
+    },
     workerHandler = { endpoint, call ->
-        when (endpoint) {
-            WorkerEndpoint.PUBSUB_EVENTS -> {
-                val injector = call.application.attributes[guiceInjectorKey]
-                handlePubSubPush(call, injector.getInstance(OutboxEventProcessor::class.java))
-            }
-            // #121 wires the scheduler/relay cases separately. A placeholder
-            // must never indicate a successful execution.
-            else -> unavailableWorkerHandler(endpoint, call)
+        val injector = call.application.attributes[guiceInjectorKey]
+        when (endpoint.role) {
+            WorkerRole.SCHEDULER -> handleSchedulerJob(endpoint.path.substringAfterLast('/'), call,
+                injector.getInstance(ScheduledJobDispatcher::class.java))
+            WorkerRole.RELAY -> handleRelayJob(call, injector.getInstance(RelayJobDispatcher::class.java))
+            WorkerRole.EVENTS -> handlePubSubPush(call, injector.getInstance(OutboxEventProcessor::class.java))
         }
     },
 )
@@ -182,6 +189,7 @@ internal fun Application.startHttpRuntime(runtime: RuntimeSettings, components: 
             install(Resources)
             configurePublicCors()
             configureJwtAuth(components.jwtConfig(this))
+            if (runtime.mode == RuntimeMode.API) components.prepareApiShutdown(this, cleanup)
             configureApiRoutes()
         } else {
             // IAM is enforced by the private Cloud Run service; this application registers no customer routes.

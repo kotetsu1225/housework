@@ -117,9 +117,9 @@ run "pubsub_iam_contract" {
     condition = (
       google_service_account.housework_backend.account_id == "housework-backend" &&
       google_pubsub_topic_iam_member.backend_publisher.role == "roles/pubsub.publisher" &&
-      google_pubsub_subscription_iam_member.backend_subscriber.role == "roles/pubsub.subscriber" &&
+      google_pubsub_subscription_iam_member.backend_subscriber[0].role == "roles/pubsub.subscriber" &&
       google_pubsub_topic_iam_member.backend_publisher.member == "serviceAccount:housework-backend@housework-synthetic-test.iam.gserviceaccount.com" &&
-      google_pubsub_subscription_iam_member.backend_subscriber.member == "serviceAccount:housework-backend@housework-synthetic-test.iam.gserviceaccount.com"
+      google_pubsub_subscription_iam_member.backend_subscriber[0].member == "serviceAccount:housework-backend@housework-synthetic-test.iam.gserviceaccount.com"
     )
     error_message = "既存アプリ SA の権限を publisher と移行中の pull subscriber に限定すること。"
   }

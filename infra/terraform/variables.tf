@@ -17,7 +17,7 @@ variable "billing_account" {
 variable "budget_amount" {
   description = "月の予算額(budget_currency の単位の整数)"
   type        = number
-  default     = 1000
+  default     = 500
 }
 
 variable "budget_currency" {

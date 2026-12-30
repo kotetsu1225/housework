@@ -133,7 +133,7 @@ jobs:
       - name: Execute Pub/Sub mock-provider plan tests when introduced by issue 70
         run: |
           if test -f tests/pubsub.tftest.hcl; then
-            terraform test -filter=tests/pubsub.tftest.hcl
+            terraform test
           else
             echo 'Pub/Sub mock-provider tests are not present in this baseline yet (#70).'
           fi

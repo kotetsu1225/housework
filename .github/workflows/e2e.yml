@@ -5,6 +5,7 @@ on:
     paths:
       - 'frontend/**'
       - 'backend/**'
+      - 'infra/terraform/**'
       - '.github/workflows/e2e.yml'
   workflow_dispatch:
 

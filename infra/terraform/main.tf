@@ -13,12 +13,17 @@ provider "google" {
 # 破棄時に API を無効化しない(他のリソースが使っている可能性があるため)。
 # ------------------------------------------------------------
 locals {
-  services = [
+  services = concat([
     "pubsub.googleapis.com",
     "iam.googleapis.com",
     "cloudresourcemanager.googleapis.com",
     "billingbudgets.googleapis.com",
-  ]
+    ], var.enable_artifact_registry || var.enable_runtime ? ["artifactregistry.googleapis.com"] : [], var.enable_runtime ? [
+    "run.googleapis.com",
+    "secretmanager.googleapis.com", "cloudscheduler.googleapis.com",
+    "cloudtasks.googleapis.com", "monitoring.googleapis.com",
+    "logging.googleapis.com", "storage.googleapis.com", "iamcredentials.googleapis.com",
+  ] : [])
 }
 
 resource "google_project_service" "this" {
@@ -59,7 +64,7 @@ resource "google_billing_budget" "monthly" {
     threshold_percent = 0.5
   }
   threshold_rules {
-    threshold_percent = 0.9
+    threshold_percent = 0.8
   }
   threshold_rules {
     threshold_percent = 1.0

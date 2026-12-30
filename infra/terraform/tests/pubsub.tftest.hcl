@@ -1,4 +1,4 @@
-# Plan-only test. Mock provider は実 GCP に接続せず、資格情報や課金を必要としない。
+# Plan assertions after synthetic mock-only API service setup. Mock provider は実 GCP に接続せず、資格情報や課金を必要としない。
 mock_provider "google" {
   override_during = plan
 
@@ -53,6 +53,18 @@ override_data {
 variables {
   project_id      = "housework-synthetic-test"
   billing_account = "000000-000000-000000"
+}
+
+# The project data source depends on API service resources. On an empty mock
+# state its read is deferred; seed only those fake resources first, so the two
+# contract runs below stay plan-only and never create the protected topics or
+# subscriptions. The mock provider cannot contact GCP.
+run "seed_mock_project_services" {
+  command = apply
+
+  plan_options {
+    target = [google_project_service.this]
+  }
 }
 
 run "pubsub_delivery_contract" {

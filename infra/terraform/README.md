@@ -31,7 +31,7 @@ state は GCS のバケットに置きます。このバケットだけは Terra
 
 ## オフラインの検証（認証・課金・実データ不要）
 
-Terraform 1.13.5（mock provider の plan 時 override を利用）で次を実行する。provider の初回取得にはネットワークが必要。実 GCP backend に接続せず、すべて synthetic 値と mock provider を用いる。
+Terraform 1.13.5（mock provider の plan 時 override を利用）で次を実行する。provider の初回取得にはネットワークが必要。実 GCP backend に接続せず、すべて synthetic 値と mock provider を用いる。project data source の API 有効化依存を計画時に確定するため、先頭のテストは mock provider で API service の仮状態だけを seed する（実 GCP の適用は行わない）。配信/IAM 契約の検証は plan のみ、保護対象 topic/subscription は test apply しない。
 
 ```bash
 terraform fmt -check -recursive

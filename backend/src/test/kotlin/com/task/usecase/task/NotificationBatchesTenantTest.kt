@@ -32,6 +32,7 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import java.time.Instant
@@ -48,6 +49,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * - 期限切れ購読の無効化が引き続き動く
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Tag("integration")
 class NotificationBatchesTenantTest {
 
     /** 接続 1 本のアプリ用プール。送信がトランザクションの中だと、送信中の withTransaction が接続を取れずに失敗する */

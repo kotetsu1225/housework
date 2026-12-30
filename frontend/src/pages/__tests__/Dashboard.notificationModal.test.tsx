@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { Dashboard } from '../Dashboard'
+import type { ReactNode, MouseEventHandler } from 'react'
 
 const {
   mockUseDashboard,
@@ -26,27 +27,27 @@ vi.mock('../../contexts', () => ({
 }))
 
 vi.mock('../../components/layout/Header', () => ({
-  Header: ({ action }: any) => <div>{action}</div>,
+  Header: ({ action }: { action?: ReactNode }) => <div>{action}</div>,
 }))
 
 vi.mock('../../components/layout/PageContainer', () => ({
-  PageContainer: ({ children }: any) => <div>{children}</div>,
+  PageContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }))
 
 vi.mock('../../components/ui/Button', () => ({
-  Button: ({ children, onClick }: any) => <button onClick={onClick}>{children}</button>,
+  Button: ({ children, onClick }: { children: ReactNode; onClick?: MouseEventHandler<HTMLButtonElement> }) => <button onClick={onClick}>{children}</button>,
 }))
 
 vi.mock('../../components/ui/Alert', () => ({
-  Alert: ({ children }: any) => <div>{children}</div>,
+  Alert: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }))
 
 vi.mock('../../components/ui/Card', () => ({
-  Card: ({ children }: any) => <div>{children}</div>,
+  Card: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }))
 
 vi.mock('../../components/ui/Modal', () => ({
-  Modal: ({ isOpen, children }: any) => (isOpen ? <div>{children}</div> : null),
+  Modal: ({ isOpen, children }: { isOpen: boolean; children: ReactNode }) => (isOpen ? <div>{children}</div> : null),
 }))
 
 vi.mock('../../components/dashboard', () => ({

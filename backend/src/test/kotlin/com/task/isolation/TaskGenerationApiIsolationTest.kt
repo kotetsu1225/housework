@@ -9,9 +9,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /** タスク生成 API のテナント分離(#66) */
+@Tag("integration")
 class TaskGenerationApiIsolationTest {
 
     @AfterEach

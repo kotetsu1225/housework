@@ -4,7 +4,7 @@
  * メンバーの取得・作成・更新機能を提供
  */
 
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback } from 'react'
 import { getMembers, createMember, updateMember, ApiError } from '../api'
 import type { Member, FamilyRole } from '../types'
 import type { CreateMemberRequest, UpdateMemberRequest } from '../types/api'

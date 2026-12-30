@@ -11,11 +11,13 @@ import com.task.infra.database.jooq.tables.references.TENANTS
 import com.task.support.PostgresTestDatabase
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /**
  * #45 の受け入れ条件「作成した member の tenant_id が DB に保存され、再構築で同じ値になる」を実 DB で確かめる。
  */
+@Tag("integration")
 class MemberRepositoryTenantTest {
 
     private val repository = MemberRepositoryImpl()

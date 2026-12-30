@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { NotificationPermissionModal } from '../NotificationPermissionModal'
+import type { ModalProps } from '../../ui/Modal'
 
 vi.mock('../../ui/Modal', () => ({
-  Modal: ({ isOpen, children }: any) => (isOpen ? <div>{children}</div> : null),
+  Modal: ({ isOpen, children }: Pick<ModalProps, 'isOpen' | 'children'>) => (isOpen ? <div>{children}</div> : null),
 }))
 
 const renderModal = (overrides: Partial<Parameters<typeof NotificationPermissionModal>[0]> = {}) => {

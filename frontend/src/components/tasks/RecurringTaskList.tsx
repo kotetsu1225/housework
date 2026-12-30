@@ -7,7 +7,6 @@
 import { useState, useMemo } from 'react'
 import { ChevronDown, Clock, Edit2, Star, Users, User } from 'lucide-react'
 import { clsx } from 'clsx'
-import { Card } from '../ui/Card'
 import { Badge } from '../ui/Badge'
 import { Avatar } from '../ui/Avatar'
 import { formatTimeFromISO, isParentRole } from '../../utils'

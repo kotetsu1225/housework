@@ -60,7 +60,7 @@ const createMockToken = (
   sub: string,
   role: string,
   expSeconds = 3600,
-  tenantId: string | null = 'tenant-1'
+  tenantId: string | null = '00000000-0000-4000-8000-000000000001'
 ) => {
   const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
   const payloadObj: Record<string, unknown> = {
@@ -128,7 +128,7 @@ describe('AuthContext', () => {
     })
 
     it('保存済みユーザーに tenantId が無くても、トークンの tenantId で復元される', async () => {
-      const token = createMockToken('user-1', 'MOTHER', 3600, 'tenant-from-token')
+      const token = createMockToken('user-1', 'MOTHER', 3600, '00000000-0000-4000-8000-000000000002')
       vi.mocked(api.getStoredToken).mockReturnValue(token)
       // マルチテナント化より前に保存されたユーザー情報(tenantId なし)
       localStorage.setItem(
@@ -144,7 +144,7 @@ describe('AuthContext', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('user-name')).toHaveTextContent('保存済みユーザー')
-        expect(screen.getByTestId('user-tenant')).toHaveTextContent('tenant-from-token')
+        expect(screen.getByTestId('user-tenant')).toHaveTextContent('00000000-0000-4000-8000-000000000002')
       })
       expect(api.getMember).not.toHaveBeenCalled()
     })
@@ -154,7 +154,7 @@ describe('AuthContext', () => {
       vi.mocked(api.getStoredToken).mockReturnValue(token)
       localStorage.setItem(
         STORAGE_KEY_CURRENT_USER,
-        JSON.stringify({ id: 'other-user', name: '別の人', email: 'other@example.com', role: 'FATHER', tenantId: 'other-tenant', createdAt: '2026-01-01T00:00:00Z' })
+        JSON.stringify({ id: 'other-user', name: '別の人', email: 'other@example.com', role: 'FATHER', tenantId: '00000000-0000-4000-8000-000000000003', createdAt: '2026-01-01T00:00:00Z' })
       )
       vi.mocked(api.getMember).mockResolvedValue({
         id: 'user-1',
@@ -173,9 +173,36 @@ describe('AuthContext', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('user-name')).toHaveTextContent('APIのユーザー')
-        expect(screen.getByTestId('user-tenant')).toHaveTextContent('tenant-1')
+        expect(screen.getByTestId('user-tenant')).toHaveTextContent('00000000-0000-4000-8000-000000000001')
       })
       expect(api.getMember).toHaveBeenCalledWith('user-1')
+    })
+
+    it('同一メンバーIDでも別tenantの保存済みプロフィールを使用しない', async () => {
+      const token = createMockToken('user-1', 'MOTHER')
+      vi.mocked(api.getStoredToken).mockReturnValue(token)
+      localStorage.setItem(STORAGE_KEY_CURRENT_USER, JSON.stringify({
+        id: 'user-1', name: '別の家族の情報', email: 'other@example.com', role: 'FATHER',
+        tenantId: '00000000-0000-4000-8000-000000000003', createdAt: '2026-01-01',
+      }))
+      vi.mocked(api.getMember).mockResolvedValue({
+        id: 'user-1', name: '現在の家族の情報', email: 'current@example.com', familyRole: 'MOTHER',
+        createdAt: '2026-01-01', updatedAt: '2026-01-01',
+      })
+      render(<AuthProvider><TestComponent /></AuthProvider>)
+      await waitFor(() => expect(screen.getByTestId('user-name')).toHaveTextContent('現在の家族の情報'))
+      expect(screen.queryByText('別の家族の情報')).not.toBeInTheDocument()
+      expect(api.getMember).toHaveBeenCalledWith('user-1')
+    })
+
+    it.each(['', 'not-a-uuid'])('不正なtenantId(%s)は認証状態を復元しない', async (tenantId) => {
+      vi.mocked(api.getStoredToken).mockReturnValue(createMockToken('user-1', 'MOTHER', 3600, tenantId))
+      localStorage.setItem(STORAGE_KEY_CURRENT_USER, JSON.stringify({ id: 'user-1', name: '古い情報' }))
+      render(<AuthProvider><TestComponent /></AuthProvider>)
+      await waitFor(() => expect(api.removeStoredToken).toHaveBeenCalled())
+      expect(screen.getByTestId('is-authenticated')).toHaveTextContent('false')
+      expect(localStorage.getItem(STORAGE_KEY_CURRENT_USER)).toBeNull()
+      expect(api.getMember).not.toHaveBeenCalled()
     })
 
     it('トークンが無効ならセッションがクリアされる', async () => {
@@ -363,6 +390,20 @@ describe('AuthContext', () => {
         expect(screen.getByTestId('error')).toHaveTextContent('メールアドレスまたはパスワードが正しくありません')
       })
     })
+  })
+
+  it.each(['ログイン', '登録'])('%s応答にtenantIdが無ければ保存せずログアウト状態にする', async (action) => {
+    vi.mocked(api.getStoredToken).mockReturnValue(null)
+    const response = { token: createMockToken('user-1', 'FATHER', 3600, null), memberId: 'user-1', memberName: '旧ユーザー', role: 'FATHER' as const }
+    vi.mocked(api.loginApi).mockResolvedValue(response)
+    vi.mocked(api.registerApi).mockResolvedValue(response)
+    render(<AuthProvider><TestComponent /></AuthProvider>)
+    fireEvent.click(screen.getByText(action))
+    await waitFor(() => expect(screen.getByTestId('error')).toHaveTextContent('トークンの解析に失敗しました'))
+    expect(api.setStoredToken).not.toHaveBeenCalled()
+    expect(api.removeStoredToken).toHaveBeenCalled()
+    expect(screen.getByTestId('is-authenticated')).toHaveTextContent('false')
+    expect(api.getMember).not.toHaveBeenCalled()
   })
 
   describe('logout', () => {

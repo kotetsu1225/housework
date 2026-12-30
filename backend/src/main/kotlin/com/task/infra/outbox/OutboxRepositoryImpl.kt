@@ -6,6 +6,7 @@ import com.task.domain.tenant.TenantId
 import com.task.infra.database.jooq.tables.Outbox.Companion.OUTBOX
 import org.jooq.DSLContext
 import org.jooq.JSONB
+import org.jooq.impl.DSL
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -100,6 +101,35 @@ class OutboxRepositoryImpl : OutboxRepository {
             .and(OUTBOX.AGGREGATE_ID.eq(aggregateId))
             .and(OUTBOX.PAYLOAD.eq(JSONB.valueOf(payload)))
     )
+
+    override fun findByBusinessEventId(eventId: UUID, session: DSLContext): List<OutboxRecord> =
+        session.selectFrom(OUTBOX)
+            .where(DSL.field("({0}->>'eventId')", String::class.java, OUTBOX.PAYLOAD).eq(eventId.toString()))
+            .limit(2) // More than one source row is an invalid ambiguous event.
+            .fetch { record -> toDomain(record) }
+
+    override fun findPendingByIdForUpdateSkipLocked(id: UUID, session: DSLContext): OutboxRecord? =
+        session.selectFrom(OUTBOX)
+            .where(OUTBOX.ID.eq(id))
+            .and(OUTBOX.STATUS.eq(OutboxStatus.PENDING.name))
+            .forUpdate().skipLocked()
+            .fetchOne { record -> toDomain(record) }
+
+    private fun toDomain(record: com.task.infra.database.jooq.tables.records.OutboxRecord): OutboxRecord =
+        OutboxRecord(
+            id = record.id!!,
+            tenantId = TenantId(record.tenantId),
+            eventType = record.eventType!!,
+            aggregateType = record.aggregateType!!,
+            aggregateId = record.aggregateId!!,
+            payload = record.payload!!.data(),
+            status = OutboxStatus.valueOf(record.status!!),
+            retryCount = record.retryCount!!,
+            maxRetries = record.maxRetries!!,
+            createdAt = record.createdAt!!.toDomainInstant(),
+            processedAt = record.processedAt?.toDomainInstant(),
+            errorMessage = record.errorMessage,
+        )
 
     override fun update(record: OutboxRecord, session: DSLContext): OutboxRecord {
         session.update(OUTBOX)

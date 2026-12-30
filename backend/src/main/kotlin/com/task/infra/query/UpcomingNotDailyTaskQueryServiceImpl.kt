@@ -1,6 +1,7 @@
 package com.task.infra.query
 
 import com.google.inject.Inject
+import com.task.domain.AppTimeZone
 import com.task.domain.member.MemberId
 import com.task.domain.member.MemberRepository
 import com.task.domain.taskDefinition.TaskDefinitionName
@@ -9,6 +10,7 @@ import com.task.infra.database.jooq.tables.references.TASK_EXECUTIONS
 import com.task.infra.database.jooq.tables.references.TASK_RECURRENCES
 import com.task.usecase.query.notifications.UpcomingNotDailyTaskQueryService
 import com.task.usecase.query.notifications.UpcomingNotDailyTaskQueryService.NotificationForMember
+import com.task.usecase.query.notifications.UpcomingNotDailyTaskQueryService.ReminderTask
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
@@ -21,7 +23,7 @@ class UpcomingNotDailyTaskQueryServiceImpl @Inject constructor(
 ) : UpcomingNotDailyTaskQueryService {
 
     private data class TaskRow(
-        val taskName: String,
+        val task: ReminderTask,
         val scope: String,
         val ownerMemberId: UUID?
     )
@@ -68,6 +70,9 @@ class UpcomingNotDailyTaskQueryServiceImpl @Inject constructor(
         }
 
         val taskRows = session.select(
+            TASK_EXECUTIONS.ID,
+            TASK_EXECUTIONS.SCHEDULED_DATE,
+            scheduledTimeField,
             TASK_DEFINITIONS.NAME,
             TASK_DEFINITIONS.SCOPE,
             TASK_DEFINITIONS.OWNER_MEMBER_ID
@@ -81,7 +86,12 @@ class UpcomingNotDailyTaskQueryServiceImpl @Inject constructor(
             .and(dateTimeCondition)
             .fetch { record ->
                 TaskRow(
-                    taskName = record.get(TASK_DEFINITIONS.NAME) ?: "",
+                    task = ReminderTask(
+                        executionId = record.get(TASK_EXECUTIONS.ID)!!,
+                        scheduledStart = record.get(TASK_EXECUTIONS.SCHEDULED_DATE)!!
+                            .atTime(record.get(scheduledTimeField)!!).atZone(AppTimeZone.ZONE).toInstant(),
+                        name = TaskDefinitionName(record.get(TASK_DEFINITIONS.NAME) ?: ""),
+                    ),
                     scope = record.get(TASK_DEFINITIONS.SCOPE) ?: "FAMILY",
                     ownerMemberId = record.get(TASK_DEFINITIONS.OWNER_MEMBER_ID)
                 )
@@ -90,27 +100,27 @@ class UpcomingNotDailyTaskQueryServiceImpl @Inject constructor(
         // FAMILYタスク → 全員に割り当て
         val familyTaskNames = taskRows
             .filter { it.scope == "FAMILY" }
-            .map { TaskDefinitionName(it.taskName) }
+            .map { it.task }
 
         // PERSONALタスク → オーナーごとにグルーピング
         val personalTasksByOwner = taskRows
             .filter { it.scope == "PERSONAL" && it.ownerMemberId != null }
             .groupBy { it.ownerMemberId!! }
-            .mapValues { (_, tasks) -> tasks.map { TaskDefinitionName(it.taskName) } }
+            .mapValues { (_, tasks) -> tasks.map { it.task } }
 
         return if (familyTaskNames.isNotEmpty()) {
             allMembers.map { member ->
                 val personalTasks = personalTasksByOwner[member.id.value] ?: emptyList()
                 NotificationForMember(
                     memberId = member.id,
-                    taskNames = familyTaskNames + personalTasks
+                    tasks = familyTaskNames + personalTasks
                 )
             }.filter { it.taskNames.isNotEmpty() }
         } else {
             personalTasksByOwner.map { (memberId, taskNames) ->
                 NotificationForMember(
                     memberId = MemberId(memberId),
-                    taskNames = taskNames
+                    tasks = taskNames
                 )
             }
         }

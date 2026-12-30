@@ -63,6 +63,10 @@ resource "google_pubsub_subscription" "housework_backend" {
     ttl = ""
   }
 
+  # Push credentials and private invoker must be ready before switching delivery.
+  # Existing DLQ grants are reconciled in the prior push-disabled phase.
+  depends_on = [google_service_account_iam_member.pubsub_push_signer, google_cloud_run_v2_service_iam_member.private_invokers]
+
   # 旧 pull の backlog / DLQ を失わないよう、置換ではなく in-place 更新を使う。
   lifecycle {
     prevent_destroy = true

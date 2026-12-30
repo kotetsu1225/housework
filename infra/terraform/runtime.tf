@@ -161,7 +161,7 @@ resource "google_cloud_run_v2_service" "runtime" {
       }
     }
   }
-  depends_on = [terraform_data.runtime_guard, google_secret_manager_secret_iam_member.runtime, google_project_service.this]
+  depends_on = [terraform_data.runtime_guard, google_secret_manager_secret_iam_member.runtime, google_project_service.this, google_pubsub_topic_iam_member.relay_publisher]
 }
 
 resource "google_cloud_run_v2_service" "api" {
@@ -239,5 +239,5 @@ resource "google_cloud_run_v2_service" "api" {
       }
     }
   }
-  depends_on = [terraform_data.runtime_guard, google_secret_manager_secret_iam_member.runtime, google_project_service.this]
+  depends_on = [terraform_data.runtime_guard, google_secret_manager_secret_iam_member.runtime, google_project_service.this, google_cloud_tasks_queue_iam_member.api_enqueuer, google_service_account_iam_member.api_tasks_act_as, google_cloud_run_v2_service_iam_member.private_invokers]
 }

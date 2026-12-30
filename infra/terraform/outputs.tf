@@ -14,7 +14,7 @@ output "topic_id" {
 }
 
 output "subscription_id" {
-  description = "アプリ内 subscriber が pull する subscription(#61)"
+  description = "旧 pull 互換を保持し、#122/#124 で認証付き push へ切り替える subscription"
   value       = google_pubsub_subscription.housework_backend.name
 }
 
@@ -24,6 +24,6 @@ output "dead_letter_topic_id" {
 }
 
 output "service_account_email" {
-  description = "アプリ用サービスアカウント。キーは #73 で手で発行して Railway に登録する"
+  description = "アプリ用サービスアカウント。Cloud Run ADC で利用し、JSON キーは発行しない"
   value       = google_service_account.housework_backend.email
 }

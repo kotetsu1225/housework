@@ -1,6 +1,7 @@
 # Pub/Sub リソース(#70)。名前は #34 の「Pub/Sub 共通契約」に合わせる。
 # - topic は 1 つ(domain-events)。イベント種別は message attribute の eventType で区別する
-# - subscription は 1 つ(housework-backend、pull)。ordering / exactly-once は無効(処理は completed_domain_events で冪等)
+# - subscription は 1 つ(housework-backend)。現時点は旧 pull 互換を保持し、#122/#124 で認証付き push へ切り替える
+# - ordering / exactly-once は無効(処理は completed_domain_events で冪等)。基盤単独の apply は禁止
 # - 5 回配信に失敗したメッセージは dead-letter topic に送り、人が確認用の subscription で見る
 
 locals {
@@ -11,11 +12,21 @@ locals {
 resource "google_pubsub_topic" "domain_events" {
   name       = "domain-events"
   depends_on = [google_project_service.this]
+
+  # メッセージが滞留する可能性があるため、意図しない置換・削除を拒否する。
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "google_pubsub_topic" "domain_events_dead_letter" {
   name       = "domain-events-dead-letter"
   depends_on = [google_project_service.this]
+
+  # メッセージが滞留する可能性があるため、意図しない置換・削除を拒否する。
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "google_pubsub_subscription" "housework_backend" {
@@ -40,6 +51,11 @@ resource "google_pubsub_subscription" "housework_backend" {
   expiration_policy {
     ttl = ""
   }
+
+  # 旧 pull の backlog / DLQ を失わないよう、置換ではなく in-place 更新を使う。
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "google_pubsub_subscription" "domain_events_dead_letter_inspect" {
@@ -49,16 +65,22 @@ resource "google_pubsub_subscription" "domain_events_dead_letter_inspect" {
   expiration_policy {
     ttl = ""
   }
+
+  # 旧 pull の backlog / DLQ を失わないよう、置換ではなく in-place 更新を使う。
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
-# アプリ(Railway の backend)用のサービスアカウント。キーは Terraform では作らない(#73 で手で発行する)
+# アプリ用サービスアカウント。Cloud Run は ADC を使う。JSON キーは新規発行しない。
 resource "google_service_account" "housework_backend" {
   account_id   = "housework-backend"
   display_name = "housework backend (Pub/Sub publisher / subscriber)"
   depends_on   = [google_project_service.this]
 }
 
-# アプリ SA の権限は、この topic への publish と、この subscription からの subscribe だけ(プロジェクト全体のロールは付けない)
+# アプリ SA の権限は、この topic への publish と、移行期間中の旧 pull 用 subscribe だけ。
+# プロジェクト全体のロールは付けず、pull 停止・backlog/DLQ 確認後に #124 で subscribe を撤去する。
 resource "google_pubsub_topic_iam_member" "backend_publisher" {
   topic  = google_pubsub_topic.domain_events.id
   role   = "roles/pubsub.publisher"

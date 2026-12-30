@@ -76,7 +76,7 @@ internal fun relayMetricsSnapshot(session: DSLContext, effectiveBackendLimit: In
     val failed = DSL.count().filterWhere(OUTBOX.STATUS.eq(OutboxStatus.FAILED.name))
     val oldest = DSL.min(OUTBOX.CREATED_AT).filterWhere(OUTBOX.STATUS.eq(OutboxStatus.PENDING.name))
     val aggregates = session.select(failed, oldest).from(OUTBOX)
-        .where(OUTBOX.STATUS.in(OutboxStatus.FAILED.name, OutboxStatus.PENDING.name))
+        .where(OUTBOX.STATUS.`in`(OutboxStatus.FAILED.name, OutboxStatus.PENDING.name))
         .fetchSingle()
     // Current database backend connections (including this monitoring read).
     // Not Supavisor client connections; that limit is a distinct staging/dashboard gate.

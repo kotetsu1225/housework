@@ -85,6 +85,22 @@ class OutboxRepositoryImpl : OutboxRepository {
             }
     }
 
+    override fun matchesSource(
+        tenantId: TenantId,
+        eventType: String,
+        aggregateType: String,
+        aggregateId: UUID,
+        payload: String,
+        session: DSLContext,
+    ): Boolean = session.fetchExists(
+        session.selectFrom(OUTBOX)
+            .where(OUTBOX.TENANT_ID.eq(tenantId.value))
+            .and(OUTBOX.EVENT_TYPE.eq(eventType))
+            .and(OUTBOX.AGGREGATE_TYPE.eq(aggregateType))
+            .and(OUTBOX.AGGREGATE_ID.eq(aggregateId))
+            .and(OUTBOX.PAYLOAD.eq(JSONB.valueOf(payload)))
+    )
+
     override fun update(record: OutboxRecord, session: DSLContext): OutboxRecord {
         session.update(OUTBOX)
             .set(OUTBOX.STATUS, record.status.name)

@@ -6,7 +6,8 @@ import com.task.infra.database.jooq.tables.references.OUTBOX
 import com.task.infra.database.jooq.tables.references.TENANTS
 import com.task.support.PostgresTestDatabase
 import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.Assertions.assertDoesNotThrow
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
@@ -66,22 +67,31 @@ class OutboxTenantTest {
     }
 
     @Test
-    fun `completedDomainEventsのsaveでtenant_idが保存され、同じeventIdを再度saveしても例外にならない`() {
+    fun `completedDomainEventsのclaimでtenant_idが保存され、同じeventIdは再予約できない`() {
         val tenantId = createTenant("佐藤家", "sato@example.com")
         val eventId = UUID.randomUUID()
 
-        PostgresTestDatabase.inTenantTransaction(tenantId) { session ->
-            completedDomainEventRepository.save(eventId, "TaskDefinitionDeleted", tenantId, session)
-        }
+        assertTrue(PostgresTestDatabase.inTenantTransaction(tenantId) { session ->
+            completedDomainEventRepository.claim(eventId, "TaskDefinitionDeleted", tenantId, session)
+        })
 
         val owner = PostgresTestDatabase.ownerDsl()
         val storedTenantId = owner.select(COMPLETED_DOMAIN_EVENTS.TENANT_ID).from(COMPLETED_DOMAIN_EVENTS)
             .where(COMPLETED_DOMAIN_EVENTS.EVENT_ID.eq(eventId)).fetchOne(COMPLETED_DOMAIN_EVENTS.TENANT_ID)
         assertEquals(tenantId.value, storedTenantId)
 
-        assertDoesNotThrow {
+        assertFalse(PostgresTestDatabase.inTenantTransaction(tenantId) { session ->
+            completedDomainEventRepository.claim(eventId, "TaskDefinitionDeleted", tenantId, session)
+        })
+        val anotherTenant = createTenant("別家", "another@example.com")
+        assertThrows(IllegalStateException::class.java) {
+            PostgresTestDatabase.inTenantTransaction(anotherTenant) { session ->
+                completedDomainEventRepository.claim(eventId, "TaskDefinitionDeleted", anotherTenant, session)
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
             PostgresTestDatabase.inTenantTransaction(tenantId) { session ->
-                completedDomainEventRepository.save(eventId, "TaskDefinitionDeleted", tenantId, session)
+                completedDomainEventRepository.claim(eventId, "FutureEvent", tenantId, session)
             }
         }
     }

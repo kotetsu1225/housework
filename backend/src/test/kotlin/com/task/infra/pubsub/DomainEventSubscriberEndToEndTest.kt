@@ -13,10 +13,13 @@ import com.task.infra.database.Database
 import com.task.infra.database.DatabaseWithoutRLS
 import com.task.infra.database.jooq.tables.references.COMPLETED_DOMAIN_EVENTS
 import com.task.infra.database.jooq.tables.references.TASK_EXECUTIONS
+import com.task.infra.database.jooq.tables.references.OUTBOX
 import com.task.infra.outbox.CompletedDomainEventRepositoryImpl
 import com.task.infra.outbox.DomainEventSerializer
 import com.task.infra.outbox.OutboxRecord
+import com.task.infra.outbox.OutboxRepository
 import com.task.infra.outbox.OutboxRepositoryImpl
+import com.task.infra.outbox.OutboxStatus
 import com.task.infra.taskDefinition.TaskDefinitionRepositoryImpl
 import com.task.infra.taskExecution.TaskExecutionRepositoryImpl
 import com.task.support.PostgresTestDatabase
@@ -25,9 +28,11 @@ import com.task.usecase.outbox.HandleTaskDefinitionDeletedUseCaseImpl
 import com.task.usecase.outbox.OutboxEventProcessor
 import com.task.usecase.outbox.RelayOutboxEventsUseCase
 import com.task.usecase.outbox.RelayOutboxEventsUseCaseImpl
+import org.jooq.DSLContext
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -140,12 +145,12 @@ class DomainEventSubscriberEndToEndTest {
     }
 
     @Test
-    fun `A の削除イベントをリレーすると subscriber が A の実行だけをキャンセルし、二重配信は冪等に吸収される`() {
+    fun `publish成功後のDB更新失敗からリレーを再試行してもAだけがキャンセルされる`() {
         val familyA = createFamily("山田家", "太郎", "taro@example.com")
         val familyB = createFamily("鈴木家", "次郎", "jiro@example.com")
-        enqueueDeletion(familyA)
+        val outboxRecord = enqueueDeletion(familyA)
 
-        val handler = HandleTaskDefinitionDeletedUseCaseImpl(database, CompletedDomainEventRepositoryImpl(), executionRepository)
+        val handler = HandleTaskDefinitionDeletedUseCaseImpl(database, CompletedDomainEventRepositoryImpl(), executionRepository, outboxRepository)
         // 実物の processor をそのまま使い、subscriber から返った結果だけを記録する(二重配信の到着を待つため)
         val results = CopyOnWriteArrayList<Pair<UUID, OutboxEventProcessor.Result>>()
         val recordingProcessor = object : OutboxEventProcessor(handler) {
@@ -158,17 +163,36 @@ class DomainEventSubscriberEndToEndTest {
             recordingProcessor,
         )
         val relay = RelayOutboxEventsUseCaseImpl(databaseWithoutRLS, outboxRepository, factory)
+        val faultyRepository = object : OutboxRepository by outboxRepository {
+            override fun update(record: OutboxRecord, session: DSLContext): OutboxRecord {
+                val result = outboxRepository.update(record, session)
+                if (record.status == OutboxStatus.PUBLISHED) {
+                    throw IllegalStateException("test fault after publish and DB update, before commit")
+                }
+                return result
+            }
+        }
+        val faultyRelay = RelayOutboxEventsUseCaseImpl(databaseWithoutRLS, faultyRepository, factory)
         subscriber.start()
         try {
-            assertEquals(1, relay.execute(RelayOutboxEventsUseCase.Input(batchSize = 10)).publishedCount)
+            assertThrows(IllegalStateException::class.java) {
+                faultyRelay.execute(RelayOutboxEventsUseCase.Input(batchSize = 10))
+            }
+            val rolledBack = outboxRepository.findById(outboxRecord.id, PostgresTestDatabase.ownerDsl())!!
+            assertEquals(OutboxStatus.PENDING, rolledBack.status)
+            assertEquals(0, rolledBack.retryCount)
 
             val cancelled = waitUntil(30) { statusOf(familyA) == "CANCELLED" }
             assertEquals(true, cancelled) { "A の実行がキャンセルされなかった: ${statusOf(familyA)}" }
             assertEquals("NOT_STARTED", statusOf(familyB))
 
-            // 同じ outbox 行をもう一度 PENDING に戻してリレーする = 同じ eventId の二重配信
-            PostgresTestDatabase.ownerDsl().execute("update outbox set status = 'PENDING'")
+            // 本物のrollbackでPENDINGに戻った行を再リレーする = 同じeventIdの二重配信
             assertEquals(1, relay.execute(RelayOutboxEventsUseCase.Input(batchSize = 10)).publishedCount)
+            assertEquals(
+                OutboxStatus.PUBLISHED.name,
+                PostgresTestDatabase.ownerDsl().select(OUTBOX.STATUS).from(OUTBOX)
+                    .where(OUTBOX.ID.eq(outboxRecord.id)).fetchOne(OUTBOX.STATUS)
+            )
             val redelivered = waitUntil(30) { results.size >= 2 }
             assertEquals(true, redelivered) { "二重配信が subscriber に届かなかった: $results" }
             assertEquals(
@@ -183,6 +207,7 @@ class DomainEventSubscriberEndToEndTest {
             assertEquals("NOT_STARTED", statusOf(familyB))
         } finally {
             subscriber.stop()
+            faultyRelay.close()
             relay.close()
         }
     }

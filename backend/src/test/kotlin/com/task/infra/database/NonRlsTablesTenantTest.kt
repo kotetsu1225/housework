@@ -92,16 +92,16 @@ class NonRlsTablesTenantTest {
         val b = TestFixtures.createTenantWithMember(owner, "鈴木家", "次郎", "jiro@example.com")
         val repository = CompletedDomainEventRepositoryImpl()
         val eventOfA = UUID.randomUUID()
-        PostgresTestDatabase.inTenantTransaction(a.tenantId) { repository.save(eventOfA, "TaskDefinitionDeleted", a.tenantId, it) }
+        PostgresTestDatabase.inTenantTransaction(a.tenantId) { repository.claim(eventOfA, "TaskDefinitionDeleted", a.tenantId, it) }
 
         val fromB = PostgresTestDatabase.inTenantTransaction(b.tenantId) { session ->
-            session.fetchCount(COMPLETED_DOMAIN_EVENTS) to repository.exists(eventOfA, session)
+            session.fetchCount(COMPLETED_DOMAIN_EVENTS) to session.fetchExists(session.selectFrom(COMPLETED_DOMAIN_EVENTS).where(COMPLETED_DOMAIN_EVENTS.EVENT_ID.eq(eventOfA)))
         }
         assertEquals(0 to false, fromB)
 
         // B のトランザクションで A の tenant_id を持つ行は書けない(RLS の WITH CHECK)
         val write = assertThrows<DataAccessException> {
-            PostgresTestDatabase.inTenantTransaction(b.tenantId) { repository.save(UUID.randomUUID(), "TaskDefinitionDeleted", a.tenantId, it) }
+            PostgresTestDatabase.inTenantTransaction(b.tenantId) { repository.claim(UUID.randomUUID(), "TaskDefinitionDeleted", a.tenantId, it) }
         }
         assertTrue(isRejected(write, "row-level security")) { "RLS で拒否されていない: ${write.message}" }
         assertEquals(listOf(a.tenantId.value), owner.select(COMPLETED_DOMAIN_EVENTS.TENANT_ID).from(COMPLETED_DOMAIN_EVENTS).fetch(COMPLETED_DOMAIN_EVENTS.TENANT_ID))

@@ -67,13 +67,17 @@ class RelayOutboxEventsUseCaseImpl @Inject constructor(
                     // 二重publish自体はsubscriber側の冪等判定で吸収する(クラスKDoc参照)。
                     publisher.publish(buildMessage(record))
                         .get(PUBLISH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                    outboxRepository.update(record.markAsPublished(), session)
-                    publishedCount++
                 } catch (e: Exception) {
                     logger.error("Failed to publish outbox event: ${record.id}", e)
                     outboxRepository.update(record.incrementRetry(e.message ?: "Unknown error"), session)
                     failedCount++
+                    return@forEach
                 }
+
+                // publish成功後のDB更新・commitエラーはpublish失敗ではない。
+                // そのままtransactionをrollbackし、PENDINGを再取得する。FAILEDへ進めない。
+                outboxRepository.update(record.markAsPublished(), session)
+                publishedCount++
             }
         }
 

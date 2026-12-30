@@ -513,12 +513,23 @@ docker exec housework-db psql -U housework -d housework -c "SELECT version, desc
 
 ### バックエンド
 
-`./gradlew test` / `build` はTestcontainers（`postgres:17-alpine`とPub/Subエミュレータ）を使うため**Dockerの起動が必要**です。`build`はDBに接続しません（コンパイル時のjOOQ自動生成は行わない）。jOOQ生成とFlywayマイグレーション（`generateJooq` / `flywayMigrate`）は**オーナー（`housework`）ロールで**接続します。
+環境: JDK 21（`JAVA_HOME`を設定）、リポジトリのGradle wrapper 8.14。CIは Temurin 21。
+`./gradlew unitTest` はDocker / 外部DB / Pub/Subなしで動くテスト、
+`./gradlew integrationTest` は `@Tag("integration")` が付いたDB/API/エミュレータ依存のテストです。
+`./gradlew test` / `build` は両方を含むため、Testcontainers（`postgres:17-alpine`とPub/Subエミュレータ）の**Docker起動が必要**です。コンパイルはDBに接続しません（jOOQ自動生成なし）。
+テスト用DBはTestcontainersが動的ポートで独立起動します。shoppingのDB（5432）や本番に接続しないでください。
+APIテストは `MapApplicationConfig()` を指定し、通知送信はfakeを使用します。外部依存がある新規テストクラスには必ず `@Tag("integration")` を付けます。jOOQ生成とFlywayマイグレーション（`generateJooq` / `flywayMigrate`）は**オーナー（`housework`）ロールで**接続します。
 
 ```bash
 cd backend
 
-# 依存関係のインストールとビルド（DBには接続しない）
+# Docker/実DB不要のunitテスト
+./gradlew unitTest
+
+# 統合テストのみ（Docker起動済みで実行）
+./gradlew integrationTest
+
+# 全テストを含むビルド（Testcontainers以外のDBには接続しない）
 ./gradlew build
 
 # アプリケーション実行（PostgreSQL要起動）
@@ -542,11 +553,12 @@ cd backend
 
 ### フロントエンド
 
+環境: Node.js 24 LTS（CIも24）、ロックファイルを `npm ci` で再現します。
 ```bash
 cd frontend
 
-# 依存関係のインストール
-npm install
+# 依存関係のインストール（package-lock.jsonを維持）
+npm ci
 
 # 開発サーバー起動（ポート3000）
 npm run dev
@@ -554,8 +566,8 @@ npm run dev
 # 本番ビルド
 npm run build
 
-# テスト実行
-npm test
+# 単体テストを1回実行（CIと同じ）
+npm test -- --run
 
 # カバレッジ付きテスト
 npm run test:coverage
@@ -571,6 +583,15 @@ npm run ui:audit
 # 事前に DB とバックエンド（:8080）を起動。Vite は未起動なら自動で立ち上がる
 npm run test:e2e
 ```
+
+### Pull RequestのCI
+
+[GitHub Actions の CI](https://github.com/kotetsu1225/housework/actions/workflows/ci.yml)
+で frontend の unit/lint/build、backend の unit-only、backend の全test/build、Terraformのoffline検証を実行します。
+本番資格情報やdeploy/applyは使用しません。backendのXMLレポートはjob成果物に保存し、件数/失敗/skipを確認します。
+現ベースラインの静的分類（2026-12-30）: backend 36クラス133件（外部依存なし9クラス46件、統合27クラス87件）。
+frontendの実測: 30ファイル308件PASS（PR #128）。backendの実測件数・CI成否はPRのログを参照し、未実行または失敗を成功とみなさないこと。
+[Qodana](https://github.com/kotetsu1225/housework/actions/workflows/qodana_code_quality.yml) は既存の別workflowです（#128で既存license tokenが拒否されscan失敗。新CIのtest成功とは区別）。
 
 ---
 

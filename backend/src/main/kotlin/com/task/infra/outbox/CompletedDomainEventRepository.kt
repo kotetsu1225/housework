@@ -5,11 +5,10 @@ import org.jooq.DSLContext
 import java.util.UUID
 
 interface CompletedDomainEventRepository {
-    fun exists(eventId: UUID, session: DSLContext): Boolean
-
     /**
-     * tenantId は outbox 行(エンベロープ、issue #49)から受け取ったものをそのまま保存する。
-     * event_id は UUID でグローバルに一意なため、conflict target・onConflictDoNothing は変えない。
+     * event_idのグローバルPKを使い、処理開始前に同一tenant transaction内で予約する。
+     * trueならこのtransactionが処理する。falseなら同じtenant・eventTypeで完了済み。
+     * 処理失敗時は予約もrollbackすること。別tenant/typeとの衝突は成功とみなさない。
      */
-    fun save(eventId: UUID, eventType: String, tenantId: TenantId, session: DSLContext)
+    fun claim(eventId: UUID, eventType: String, tenantId: TenantId, session: DSLContext): Boolean
 }

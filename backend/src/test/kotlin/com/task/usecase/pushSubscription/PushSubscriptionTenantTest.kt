@@ -15,6 +15,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.assertThrows
  * - 4 つの UseCase が tenant スコープで動き、他の家族の行は見えない
  * - 同じ endpoint が別の家族で登録済みなら 409 用の例外になり、元の家族の行は変わらない(#48 案 C)
  */
+@Tag("integration")
 class PushSubscriptionTenantTest {
 
     private val database = Database(PostgresTestDatabase.appDataSource)

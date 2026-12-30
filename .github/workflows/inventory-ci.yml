@@ -1,0 +1,40 @@
+name: Railway inventory SQL tests
+
+on:
+  pull_request:
+    paths:
+      - 'backend/db/manual/inventory_v19.sql'
+      - 'backend/db/manual/test_inventory_v19*.py'
+      - 'backend/db/migration/**'
+      - '.github/workflows/inventory-ci.yml'
+  push:
+    branches: [main, 'feature/topic-multitenant']
+    paths:
+      - 'backend/db/manual/inventory_v19.sql'
+      - 'backend/db/manual/test_inventory_v19*.py'
+      - 'backend/db/migration/**'
+      - '.github/workflows/inventory-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    container: postgres:17-bookworm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test runner
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3
+      - name: PostgreSQL version
+        run: |
+          postgres --version
+          psql --version
+      - name: Test source inventory against disposable PostgreSQL cluster
+        run: runuser -u postgres -- python3 backend/db/manual/test_inventory_v19.py
+      - name: Test offline standalone SQL against disposable PostgreSQL cluster
+        run: runuser -u postgres -- python3 backend/db/manual/test_inventory_v19_standalone.py

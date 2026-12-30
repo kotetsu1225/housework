@@ -21,8 +21,9 @@ import java.util.UUID
  *   [OutboxEventProcessor.processInSession])。[execute]は内部でこのメソッドを呼ぶ。
  *
  * 【冪等性】
- * [com.task.infra.outbox.CompletedDomainEventRepository]による`event_id`存在チェックで、
- * 同じイベントを2回処理しても2回目は何もしない(at-least-once配信が前提、issue #61)。
+ * [com.task.infra.outbox.CompletedDomainEventRepository]の原子的な`event_id`予約で、
+ * 同時配信も含め同じイベントを2回処理しない。予約と業務更新は同じtransaction（issue #118）。
+ * 予約失敗は同一tenant/typeで完了済みの場合だけ重複扱いにする。
  */
 interface HandleTaskDefinitionDeletedUseCase {
 

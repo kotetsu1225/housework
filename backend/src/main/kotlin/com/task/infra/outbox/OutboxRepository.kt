@@ -1,5 +1,6 @@
 package com.task.infra.outbox
 
+import com.task.domain.tenant.TenantId
 import org.jooq.DSLContext
 import java.util.UUID
 
@@ -14,6 +15,20 @@ interface OutboxRepository {
      * `DSLContext`であること)で呼び、行のロックが取得中の処理の間だけ保持されるようにすること。
      */
     fun findPendingForUpdateSkipLocked(session: DSLContext, limit: Int = 100): List<OutboxRecord>
+
+    /**
+     * 受信したイベントのtenant、集約、payloadが永続化済みのoutbox行と一致するか。
+     * tenant transactionの通常SELECTで確認し、リレーが保持する行ロックを取得しない。
+     * PENDING/PUBLISHED/PROCESSED/FAILEDいずれも再送され得るのでstatusでは絞らない。
+     */
+    fun matchesSource(
+        tenantId: TenantId,
+        eventType: String,
+        aggregateType: String,
+        aggregateId: UUID,
+        payload: String,
+        session: DSLContext,
+    ): Boolean
 
     fun update(record: OutboxRecord, session: DSLContext): OutboxRecord
     fun findById(id: UUID, session: DSLContext): OutboxRecord?

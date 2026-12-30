@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
@@ -52,6 +53,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * 【前提】Dockerが必要([PostgresTestDatabase]参照)。
  */
+@Tag("integration")
 class OutboxEventProcessingTest {
 
     private val database = Database(PostgresTestDatabase.appDataSource)

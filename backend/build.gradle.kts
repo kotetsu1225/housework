@@ -156,6 +156,13 @@ jooq {
     }
 }
 
+// JDKは環境固有の絶対パスではなく、Java 21 toolchainを使う。
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(21))
+    }
+}
+
 tasks.withType<KotlinCompile> {
     kotlinOptions {
         freeCompilerArgs += "-Xjsr305=strict"
@@ -169,8 +176,33 @@ tasks.withType<JavaCompile> {
     targetCompatibility = "21"
 }
 
-tasks.withType<Test> {
+tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+}
+
+// 全テストは既存の test タスクのまま。単体のみの高速確認と、外部依存のある
+// 統合テストを独立させる。DB/コンテナ/外部エミュレータを使うクラスは
+// @Tag("integration") を付与する。MapApplicationConfig を使う
+// インプロセスの認証テストは unitTest に含める。
+val unitTest by tasks.registering(Test::class) {
+    group = "verification"
+    description = "Runs dependency-free unit tests without Docker or external services"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        excludeTags("integration")
+    }
+}
+
+val integrationTest by tasks.registering(Test::class) {
+    group = "verification"
+    description = "Runs PostgreSQL, API isolation and Pub/Sub emulator integration tests"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("integration")
+    }
+    shouldRunAfter(unitTest)
 }
 
 // ============================================================

@@ -32,3 +32,106 @@ jobs:
       - run: npm run build
       - name: Verify dependencies are not tracked
         run: test -z "$(git ls-files node_modules)"
+
+  backend-unit:
+    name: Backend dependency-free unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # Reject accidental startup of the real application rather than connecting to a DB.
+      JDBC_DATABASE_URL: jdbc:postgresql://127.0.0.1:1/ci-unit-forbidden
+      MAIL_PROVIDER: logging
+      PUBSUB_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon unitTest
+      - name: Summarize and verify unit test reports
+        if: always()
+        run: python3 ../.github/scripts/verify-test-report.py build/test-results/unitTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-unit-results
+          path: backend/build/test-results/unitTest/
+          retention-days: 7
+
+  backend-full:
+    name: Backend all tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      JDBC_DATABASE_URL: jdbc:postgresql://127.0.0.1:1/ci-app-forbidden
+      MAIL_PROVIDER: logging
+      PUBSUB_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify Docker for PostgreSQL 17 and Pub/Sub Testcontainers
+        run: docker info
+      - name: Generate ephemeral test-only VAPID key pair
+        run: |
+          node <<'JS' >> "$GITHUB_ENV"
+          const { createECDH } = require('node:crypto')
+          const ecdh = createECDH('prime256v1')
+          ecdh.generateKeys()
+          const privateKey = ecdh.getPrivateKey()
+          const paddedPrivateKey = Buffer.concat([Buffer.alloc(32 - privateKey.length), privateKey])
+          console.log('VAPID_PUBLIC_KEY=' + ecdh.getPublicKey().toString('base64url'))
+          console.log('VAPID_PRIVATE_KEY=' + paddedPrivateKey.toString('base64url'))
+          console.log('VAPID_SUBJECT=mailto:ci-only@example.invalid')
+          JS
+      - run: ./gradlew --no-daemon test build
+      - name: Summarize and verify full test reports
+        if: always()
+        run: python3 ../.github/scripts/verify-test-report.py build/test-results/test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-full-results
+          path: backend/build/test-results/test/
+          retention-days: 7
+
+  terraform:
+    name: Terraform static checks (no backend or credentials)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.13.5
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -lockfile=readonly
+      - run: terraform validate
+      - name: Execute Pub/Sub mock-provider plan tests when introduced by issue 70
+        run: |
+          if test -f tests/pubsub.tftest.hcl; then
+            terraform test -filter=tests/pubsub.tftest.hcl
+          else
+            echo 'Pub/Sub mock-provider tests are not present in this baseline yet (#70).'
+          fi

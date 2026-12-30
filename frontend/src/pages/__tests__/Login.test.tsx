@@ -15,6 +15,7 @@ vi.mock('../../api', () => ({
   getStoredToken: vi.fn(),
   getMember: vi.fn(),
   setStoredToken: vi.fn(),
+  removeStoredToken: vi.fn(),
   ApiError: class ApiError extends Error {
     constructor(message: string, public status: number) {
       super(message)
@@ -23,7 +24,7 @@ vi.mock('../../api', () => ({
 }))
 
 // JWTペイロードのモック作成ヘルパー
-const createMockToken = (sub: string, role: string, tenantId: string | null = 'tenant-1') => {
+const createMockToken = (sub: string, role: string, tenantId: string | null = '00000000-0000-4000-8000-000000000001') => {
   const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
   const payloadObj: Record<string, unknown> = {
     sub,
@@ -38,7 +39,7 @@ const createMockToken = (sub: string, role: string, tenantId: string | null = 't
   return `${header}.${payload}.signature`
 }
 
-const renderLoginPage = (route = '/login') => {
+const renderLoginPage = (route: string | { pathname: string; state: { from: { pathname: string } } } = '/login') => {
   return render(
     <MemoryRouter initialEntries={[route]}>
       <AuthProvider>
@@ -46,6 +47,7 @@ const renderLoginPage = (route = '/login') => {
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<div>新規登録ページ</div>} />
           <Route path="/" element={<div>ホームページ</div>} />
+          <Route path="/tasks" element={<div>タスクページ</div>} />
         </Routes>
       </AuthProvider>
     </MemoryRouter>
@@ -66,6 +68,7 @@ describe('Login', () => {
       const headings = screen.getAllByRole('heading')
       expect(headings.length).toBeGreaterThan(0)
       expect(screen.getByLabelText('メールアドレス')).toBeInTheDocument()
+      expect(screen.queryByLabelText('名前')).not.toBeInTheDocument()
     })
 
     it('新規登録リンクが表示される', () => {
@@ -151,6 +154,30 @@ describe('Login', () => {
       })
       expect(api.loginApi).toHaveBeenCalledWith({ email: 'test@example.com', password: 'password' })
     })
+  })
+
+  it('メールアドレスをtrimし、nameを送らず保護ルートへ戻る', async () => {
+    const token = createMockToken('test-user', 'FATHER')
+    vi.mocked(api.loginApi).mockResolvedValue({ token, memberId: 'test-user', memberName: 'テストユーザー', role: 'FATHER' })
+    vi.mocked(api.getMember).mockResolvedValue({ id: 'test-user', name: 'テストユーザー', email: 'test@example.com', familyRole: 'FATHER', createdAt: '2026-01-01', updatedAt: '2026-01-01' })
+    renderLoginPage({ pathname: '/login', state: { from: { pathname: '/tasks' } } })
+
+    fireEvent.change(screen.getByLabelText('メールアドレス'), { target: { value: '  test@example.com  ' } })
+    fireEvent.change(screen.getByLabelText('パスワード'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'ログイン' }))
+
+    expect(await screen.findByText('タスクページ')).toBeInTheDocument()
+    expect(api.loginApi).toHaveBeenCalledWith({ email: 'test@example.com', password: 'password' })
+  })
+
+  it.each(['存在しないアカウント', 'パスワード不一致'])('401で理由(%s)を公開しない', async (reason) => {
+    vi.mocked(api.loginApi).mockRejectedValue(new api.ApiError(reason, 401))
+    renderLoginPage()
+    fireEvent.change(screen.getByLabelText('メールアドレス'), { target: { value: 'test@example.com' } })
+    fireEvent.change(screen.getByLabelText('パスワード'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'ログイン' }))
+    expect(await screen.findByText('メールアドレスまたはパスワードが正しくありません')).toBeInTheDocument()
+    expect(screen.queryByText(reason)).not.toBeInTheDocument()
   })
 
   describe('ナビゲーション', () => {

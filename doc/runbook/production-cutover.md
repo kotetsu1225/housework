@@ -132,11 +132,15 @@ python3 backend/scripts/cutover/test_staging_probe.py
 
 ```bash
 # ownerの明示承認 + source identity/freeze/TLS/client確認後にのみ実行
+(
 set +x
+set -euo pipefail
 umask 077
 : "${APPROVED_SOURCE_PGSERVICE:?承認済source service}"
 : "${PRIVATE_FINAL_DUMP:?承認済非公開保管先の新規ファイル名}"
 test ! -e "$PRIVATE_FINAL_DUMP"
+test ! -e "$PRIVATE_FINAL_DUMP.list"
+test ! -e "$PRIVATE_FINAL_DUMP.sha256"
 PGOPTIONS='-c default_transaction_read_only=on' pg_dump \
   --dbname="service=$APPROVED_SOURCE_PGSERVICE sslmode=verify-full connect_timeout=5" \
   --format=custom --no-owner --no-acl --strict-names --file="$PRIVATE_FINAL_DUMP" \
@@ -149,6 +153,7 @@ sha256sum "$PRIVATE_FINAL_DUMP" > "$PRIVATE_FINAL_DUMP.sha256"
 # #123で実証・所有者承認済み暗号方式を使う例: age 公開鍵暗号（復号秘密鍵は別管理）
 # age -r "$OWNER_APPROVED_AGE_RECIPIENT" -o "$PRIVATE_FINAL_DUMP.age" "$PRIVATE_FINAL_DUMP"
 # sha256sum "$PRIVATE_FINAL_DUMP.age" > "$PRIVATE_FINAL_DUMP.age.sha256"
+)
 ```
 
 archive一覧/exit code/内容照合/暗号化・復号・復元 proof、暗号化前後SHA、保管先/鍵/期限をprivate記録。
@@ -164,13 +169,16 @@ source/targetのproject・service・DB・role・TLSを独立照合。Supabase管
 次は空target専用owner接続の承認済み手順例。--clean/--create/drop/repair/既適用checksum変更禁止。
 
 ```bash
+(
 set +x
+set -euo pipefail
 umask 077
 : "${APPROVED_TARGET_PGSERVICE:?承認済target owner service}"
 : "${VERIFIED_DECRYPTED_ARCHIVE:?元SHAに一致したarchive}"
 pg_restore --exit-on-error --single-transaction --no-owner --no-privileges \
   --dbname="service=$APPROVED_TARGET_PGSERVICE sslmode=verify-full connect_timeout=5" \
   "$VERIFIED_DECRYPTED_ARCHIVE"
+)
 ```
 
 - restore後V19で全旧10表内容/ID/FK/ポイント/通知/Outbox/完了記録・Flyway historyを照合。

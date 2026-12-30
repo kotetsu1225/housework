@@ -34,3 +34,17 @@ jobs:
               test "$status" -eq 1
             fi
           done
+      - name: Parse operator shell examples without executing them
+        run: |
+          python3 - <<'PY'
+          import re
+          import subprocess
+          from pathlib import Path
+
+          doc = Path("doc/runbook/production-cutover.md").read_text()
+          examples = re.findall(r'```bash\n(.*?)\n```', doc, re.S)
+          assert len(examples) >= 4
+          for example in examples:
+              subprocess.run(["bash", "-n"], input=example, text=True, check=True)
+          print(f"{len(examples)} shell examples parsed, zero executed")
+          PY

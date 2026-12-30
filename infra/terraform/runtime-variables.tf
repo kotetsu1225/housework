@@ -153,11 +153,21 @@ variable "api_max_instances" {
 }
 
 variable "api_app_pool_size" {
-  description = "ADR default 3; may decrease after measured connection limits"
+  description = "Measured Supabase default1; explicit up to ADR upper bound3 only if connection guards pass"
   type        = number
-  default     = 3
+  default     = 1
   validation {
     condition     = contains([1, 2, 3], var.api_app_pool_size)
     error_message = "API application pool cap must be 1 through 3."
+  }
+}
+
+variable "db_pooler_per_role_backend_limit" {
+  description = "Measured session pool size per DB role and database, before 70% constraint"
+  type        = number
+  default     = 0
+  validation {
+    condition     = var.db_pooler_per_role_backend_limit >= 0 && floor(var.db_pooler_per_role_backend_limit) == var.db_pooler_per_role_backend_limit
+    error_message = "Use a non-negative integer; zero blocks runtime."
   }
 }

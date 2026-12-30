@@ -10,9 +10,13 @@ locals {
   # plus migration, backup, and two admin/operator connections.
   steady_connections  = var.api_max_instances * (1 + var.api_app_pool_size) + 6
   rollout_connections = 2 * local.steady_connections + 4
-  db_keys             = toset(["JDBC_DATABASE_URL", "PGUSER", "PGPASSWORD", "APP_PGUSER", "APP_PGPASSWORD", "DB_CA"])
-  mail_keys           = var.mail_provider == "smtp" ? toset(["SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_ADDRESS"]) : var.mail_provider == "sendgrid" ? toset(["SENDGRID_API_KEY", "SENDGRID_FROM_ADDRESS"]) : toset([])
-  notification_keys   = setunion(toset(["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]), local.mail_keys)
+  # Supavisor session backend pools are per role + database, separately
+  # measured. Rollout old/new revisions overlap for each role independently.
+  owner_rollout_connections = 2 * (var.api_max_instances + 3)
+  app_rollout_connections   = 2 * (var.api_max_instances * var.api_app_pool_size + 3)
+  db_keys                   = toset(["JDBC_DATABASE_URL", "PGUSER", "PGPASSWORD", "APP_PGUSER", "APP_PGPASSWORD", "DB_CA"])
+  mail_keys                 = var.mail_provider == "smtp" ? toset(["SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_ADDRESS"]) : var.mail_provider == "sendgrid" ? toset(["SENDGRID_API_KEY", "SENDGRID_FROM_ADDRESS"]) : toset([])
+  notification_keys         = setunion(toset(["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]), local.mail_keys)
   account_secrets = {
     api       = setunion(local.db_keys, local.notification_keys, toset(["JWT_SECRET"]))
     scheduler = setunion(local.db_keys, local.notification_keys)
@@ -52,6 +56,12 @@ resource "terraform_data" "runtime_guard" {
         local.rollout_connections <= floor(0.7 * min(var.db_backend_connection_limit, var.db_pooler_client_connection_limit))
       )
       error_message = "Measured backend and pooler client effective limits must each cover rollout peak at <=70%. Reduce API instance/app pool cap or obtain owner decision."
+    }
+    precondition {
+      condition = !var.enable_runtime || (
+        max(local.owner_rollout_connections, local.app_rollout_connections) <= floor(0.7 * var.db_pooler_per_role_backend_limit)
+      )
+      error_message = "Each owner/app role rollout peak must be <=70% of measured session backend pool size per role/DB."
     }
     precondition {
       condition     = !var.enable_runtime || alltrue([for k in setunion(values(local.account_secrets)...) : contains(keys(var.secret_refs), k)])

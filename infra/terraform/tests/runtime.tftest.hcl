@@ -40,6 +40,7 @@ variables {
   billing_account                   = "000000-000000-000000"
   db_backend_connection_limit       = 60
   db_pooler_client_connection_limit = 100
+  db_pooler_per_role_backend_limit  = 15
   enable_runtime                    = true
   enable_http_services              = true
   api_allowed_origins               = ["https://housework-synthetic-test.web.app"]
@@ -88,6 +89,7 @@ run "paused_initial_topology" {
       google_cloud_run_v2_service.api["api"].template[0].scaling[0].min_instance_count == 0 &&
       google_cloud_run_v2_service.api["api"].template[0].scaling[0].max_instance_count == 2 &&
       google_cloud_run_v2_service.api["api"].template[0].max_instance_request_concurrency == 4 &&
+      one([for e in google_cloud_run_v2_service.api["api"].template[0].containers[0].env : e.value if e.name == "DB_APP_MAX_POOL_SIZE"]) == "1" &&
       alltrue([for s in values(google_cloud_run_v2_service.runtime) : s.template[0].scaling[0].min_instance_count == 0 && s.template[0].scaling[0].max_instance_count == 1 && s.template[0].max_instance_request_concurrency == 1 && s.template[0].containers[0].resources[0].cpu_idle == true])
     )
     error_message = "ADR request billing, explicit cap and concurrency."
@@ -206,8 +208,8 @@ run "reject_missing_api_origins" {
 run "reject_rollout_connection_overcommit" {
   command = plan
   variables {
-    db_backend_connection_limit       = 40
-    db_pooler_client_connection_limit = 40
+    db_backend_connection_limit       = 30
+    db_pooler_client_connection_limit = 100
   }
   expect_failures = [terraform_data.runtime_guard[0]]
 }
@@ -223,4 +225,13 @@ run "reduced_api_pool_fits_lower_measured_limits" {
     condition     = google_cloud_run_v2_service.api["api"].template[0].scaling[0].max_instance_count == 1
     error_message = "Reduced API cap must be reflected in actual service."
   }
+}
+
+
+run "reject_per_role_session_pool_overcommit" {
+  command = plan
+  variables {
+    api_app_pool_size = 3
+  }
+  expect_failures = [terraform_data.runtime_guard[0]]
 }

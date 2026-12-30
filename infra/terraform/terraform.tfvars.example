@@ -23,7 +23,8 @@ billing_account = "000000-000000-000000"
 # db_backend_connection_limit = 0 # Replace with measured effective backend limit.
 # db_pooler_client_connection_limit = 0 # Replace with measured effective session-pooler client limit.
 # api_max_instances = 2 # can reduce from ADR cap
-# api_app_pool_size = 3 # can reduce from ADR cap
+# api_app_pool_size = 1 # measured Supabase per-role pool limit; larger <=3 only with new evidence
+# db_pooler_per_role_backend_limit = 0 # measured per-role DB session backend ceiling
 # mail_provider = "logging" # staging only; production requires confirmed no-incremental-cost provider.
 # alert_channel_ids = [] # verified existing channels, no email addresses.
 # secret_refs = { JWT_SECRET = { secret_id = "<secret-ID>", version = "1" } }

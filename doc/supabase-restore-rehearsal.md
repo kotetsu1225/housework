@@ -79,8 +79,10 @@ psql -X -w --dbname="service=$OWNER_SERVICE sslmode=verify-full connect_timeout=
 
 ## 4. backup / recovery・費用検証
 
-- 定常日次03:00 JST の専用backup jobは最終承認されたschema allowlistでsnapshot-consistent PostgreSQL custom dumpを作る。V25実検証・承認前は実施不可。保管先はADRの東京 private GCS bucket、保持7日 + soft-delete 7日。実環境では専用 read-only backup role を検討・承認し、全tenantのRLS対象を漏れなくdumpできる範囲の権限（BYPASSRLS含む必要性・作成可否）を検証する。runtime app/ownerのbypassを広げない。専用roleが不可能なら限定owner credentialを使うjobの read-only 設定をオーナー承認し、無断でsuperuser化しない。
-- 承認済み公開鍵暗号（例 age）で **job内でdumpを暗号化してから** 転送し、復号秘密鍵は別operatorが保管する。平文をjob外に保存しない。private scratchはtrapで消去、権限最小、共有ログに内容なし。archive SHA256・PG/Flyway version・作成時刻・件数等のmanifestも暗号化または承認済みprivate保存。hashは整合性であって送信者署名ではないため、保管先のACL/object generation/信頼されたjobと照合、必要に応じて署名を承認する。GCS uploadは #124の別タスクで Object Creator と固有日付 object、上書き禁止（generation条件）を実証。
+- 定常日次03:00 JST の専用backup jobは最終承認されたschema allowlistでsnapshot-consistent PostgreSQL custom dumpを作る。V25実検証・承認前は実施不可。保管先はADRの東京 private GCS bucket、保持7日 + soft-delete 7日。実環境では専用 read-only backup role を検討・承認し、全tenantのRLS対象を漏れなくdumpできる範囲の権限（BYPASSRLS含む必要性・作成可否）を検証する。runtime app/ownerのbypassを広げない。専用roleが不可能なら停止してオーナー判断を仰ぐ。runnerにowner credentialやsuperuserを代入するfallbackはない。
+- 承認済み公開鍵暗号（例 age）で **job内でdumpを暗号化してから** 転送し、復号秘密鍵は別operatorが保管する。平文をjob外に保存しない。private scratchはtrapで消去、権限最小、共有ログに内容なし。archive SHA256・PG/Flyway version・作成時刻・件数等のmanifestも暗号化または承認済みprivate保存。hashは整合性であって送信者署名ではないため、保管先のACL/object generation/信頼されたjobと照合、必要に応じて署名を承認する。GCS uploadは #124で Object Creator と固有日付 object、上書き禁止（generation条件）を実環境で実証。
+- [bootstrap_backup_role.sql](../backend/db/manual/supabase/bootstrap_backup_role.sql) は承認済みSupabase空/合成stagingだけで管理者 `postgres` が `-v expected_db=postgres -v approval=APPROVED_STAGING_BACKUP_ROLE` を指定して実行し、専用 `housework_backup` LOGIN/BYPASSRLS/NOSUPERUSER role作成とschema USAGEを検査。providerがBYPASSRLS作成を拒否する時は停止し無断で権限昇格しない。対話型 `\password housework_backup` で個別資格情報を安全に設定する。最終V25 hardening後に専用ownerで [grant_backup_access_v25.sql](../backend/db/manual/supabase/grant_backup_access_v25.sql) を同 approval/context で実行し、13表SELECTのみ。DML、schema CREATE、role membership、grant optionは拒否。
+- [infra/backup/runner.py](../infra/backup/runner.py) / [Dockerfile](../infra/backup/Dockerfile) は専用Cloud Run Jobの候補。環境変数 `JDBC_DATABASE_URL`（sslmode=verify-full、CA=/etc/housework-ca/root.crt）、`BACKUP_PGUSER`、`BACKUP_PGPASSWORD`、`BACKUP_ENCRYPTION_PUBLIC_KEY`（age公開鍵のみ）、`BACKUP_BUCKET` とGCS ADCを注入する。DB owner/app secretまたは復号鍵は不要かつ禁止。PG17/preflight実効role/完全V1–25成功履歴/exact表/SELECT onlyが不一致ならdumpしない。pg_dump custom archiveのTOC・全13表のCOPY行数・SHA256検証後、archiveとmanifestをage暗号化し、`backup/YYYY/MM/DD/<timestamp-uuid>.dump.age` と対応する `.manifest.json.age` を [generation-match=0](https://cloud.google.com/storage/docs/request-preconditions) で順にuploadする。平文は一時領域からupload前に消去し、ログに資格情報・PII・object名を出さない。暗号化manifestにはarchive generation・平文/暗号文SHA256・件数・UTC時刻・Flyway版を含む。manifest upload完了時のみ `{"metric":"backup_success","value":1}`、DB sizeは `{"metric":"db_size_bytes","value":<integer>}`、失敗時は安全なstage情報とvalue=0で異常終了。Object Creator/実ADC/暗号化鍵保管/restore独立確認が未検証ならjobを有効にしない。
 - 復旧operatorが別の承認済み空 DBに復号/ハッシュ検証/TOC validation後に restoreし、owner ACL・RLS・ログイン・一致件数・復旧時間を証明する。RPO24h、RTO60min（復旧開始からAPI/DB検証完了まで）、切替停止30分以内、最終dump時は書込停止RPO0、旧環境は7日保持目標。ダンプ成功のみで復旧完了としない。
 - **主要制約**: Supabase無料枠500MB DB / 5GB月egress（organization合算）、警戒350MB / 3.5GB、2active projects、1週間低活動でpause。DBサイズは現在値と90日推定を実測で見直す。圧縮後archiveファイルサイズは DB→backup job実egressではない。日次backup × 31日、通常処理およびstaging/他project合算のprovider dashboard実測増分を根拠に判断する。日次50MB + 通常1GB + staging0.5GBなら 3.05GB/月（31日）。実測150MB/日ならbackupだけ4.65GB、他用途込みで上限超過。勝手にPITR購入/Pro化/backup頻度削減をしない。オーナー判断を要する。
 - [readiness_evidence.py](../backend/db/manual/supabase/readiness_evidence.py) に非公開の測定JSONを入力。観測時刻、checksum、復元検証、実測provider egress、DBサイズ/90日推定、pooler/backend上限を明示する。仮定やmissing値を実測扱いしない。ADRの初期pool: API 2instances×(owner1+app3)、3worker 1×(1+1) = 14、job/admin4込み18、rollout2倍+4=32。provider留保分を引いた direct/backend と pooler limit の各70%以下を判定。46接続以上なら32は条件内、45なら超過。実 rollout/性能・予算の全体値は #119/#124で確認し数値だけで実運用を保証しない。
@@ -91,6 +93,10 @@ psql -X -w --dbname="service=$OWNER_SERVICE sslmode=verify-full connect_timeout=
 ```bash
 cd backend/db/manual/supabase
 python3 -B test_plans.py
+# repo rootから独立backup runner単体テスト/実age暗号化試験:
+# python3 -B infra/backup/test_runner.py
+# python3 -B infra/backup/test_age.py
+# docker build -f infra/backup/Dockerfile -t housework-backup-ci .
 # PG17 の initdb/pg_ctl/psql/pg_dump/pg_restore がPATHにある通常のテスト環境。
 # 専用一時クラスタ／Unix socket／TCP listenなし、合成provider rolesと匿名fixture。
 python3 -B test_rehearsal.py

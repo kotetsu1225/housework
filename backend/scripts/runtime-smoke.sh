@@ -136,7 +136,17 @@ for role in scheduler relay events; do
   assert_http "$worker" 18081 POST /api/auth/login 404
   case "$role" in
     scheduler) assert_http "$worker" 18081 POST /internal/events/pubsub 404 ;;
-    relay|events) assert_http "$worker" 18081 POST /internal/jobs/daily-generation 404 ;;
+    relay)
+      assert_http "$worker" 18081 POST /internal/jobs/daily-generation 404
+      assert_http "$worker" 18081 POST /internal/events/pubsub 404
+      ;;
+    events)
+      assert_http "$worker" 18081 POST /internal/jobs/daily-generation 404
+      assert_http "$worker" 18081 POST /internal/jobs/outbox-relay 404
+      # Actual productionComponents callback and Guice binding, not the #120
+      # placeholder. An empty wrapped push is invalid and must not be ACKed.
+      assert_http "$worker" 18081 POST /internal/events/pubsub 400
+      ;;
   esac
   stop_gracefully "$worker"
 done

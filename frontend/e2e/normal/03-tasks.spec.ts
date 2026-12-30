@@ -2,13 +2,13 @@
  * 正常系: タスク（カレンダー）画面
  */
 import { test, expect } from '@playwright/test'
-import { setupMember, useSession, createTask, uniq, todayJst, toMonthDayLabel, collapsibleBox, sectionBox, type TestMember } from '../helpers'
+import { setupFamily, useSession, createTask, uniq, todayJst, toMonthDayLabel, collapsibleBox, sectionBox, type TestMember } from '../helpers'
 
 test.describe('正常系 / タスク', () => {
   let me: TestMember
 
   test.beforeEach(async ({ page, request }) => {
-    me = await setupMember(request, { prefix: 'task' })
+    me = await setupFamily(request, { prefix: 'task' })
     await useSession(page, me)
   })
 
@@ -53,13 +53,13 @@ test.describe('正常系 / タスク', () => {
 
   test('N-TASK-2 日付セルから未来日の単発タスクを追加すると、その日のモーダルとカレンダーに載る', async ({ page }) => {
     const name = uniq('買出')
-    // 今月内の未来日（今日が月末なら今日）
-    const [y, m, d] = todayJst().split('-').map(Number)
-    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
-    const target = d < lastDay ? d + 1 : d
-    const targetDate = `${y}-${String(m).padStart(2, '0')}-${String(target).padStart(2, '0')}`
+    // 常にJSTの翌日（月末は翌月へ移動する）
+    const targetDate = todayJst(1)
+    const [, m, target] = targetDate.split('-').map(Number)
+    const [, currentMonth] = todayJst().split('-').map(Number)
 
     await page.goto('/tasks')
+    if (m !== currentMonth) await page.getByRole('button', { name: '次の月' }).click()
     await page.getByRole('button', { name: `${m}月${target}日` }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toContainText(`${m}月${target}日`)

@@ -2,13 +2,13 @@
  * 正常系: タスク一覧（検索・絞り込み・編集・削除）
  */
 import { test, expect } from '@playwright/test'
-import { setupMember, useSession, createTask, uniq, sectionBox, type TestMember } from '../helpers'
+import { setupFamily, useSession, createTask, uniq, sectionBox, type TestMember } from '../helpers'
 
 test.describe('正常系 / タスク一覧', () => {
   let me: TestMember
 
   test.beforeEach(async ({ page, request }) => {
-    me = await setupMember(request, { prefix: 'list' })
+    me = await setupFamily(request, { prefix: 'list' })
     await useSession(page, me)
   })
 

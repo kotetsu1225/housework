@@ -8,10 +8,13 @@ import os
 import subprocess
 import tempfile
 import unittest
+import sys
 from archive_plan import dump_arguments, restore_arguments, tables, validate_toc
 
 HERE=Path(__file__).resolve().parent
 MIGRATIONS=HERE.parent.parent / "migration"
+sys.path.insert(0,str(HERE.parents[3]/"infra/backup"))
+from runner import parse_copy_counts,preflight_sql,checked_preflight,Config
 PORT="55468"
 SCHEMA_VERSION=int(os.getenv("HW_REHEARSAL_SCHEMA_VERSION","24"))
 if SCHEMA_VERSION not in (24,25):
@@ -113,7 +116,15 @@ class SupabaseRehearsalTest(unittest.TestCase):
                 SELECT m.tenant_id,'tomorrow',m.id,p.id,'webpush','fixture-day','SENT','2026-01-01T00:00:00Z'
                 FROM members m JOIN push_subscriptions p ON p.member_id=m.id WHERE m.id='{MEMBER}'
             """,user="housework")
-        cls.command(dump_arguments("target_v19",cls.archive24,SCHEMA_VERSION))
+            cls.psql("target_v19","-v","expected_db=target_v19","-v","approval=APPROVED_STAGING_BACKUP_ROLE",
+                     "-f",str(HERE/"bootstrap_backup_role.sql"),user="postgres")
+            cls.psql("target_v19","-v","expected_db=target_v19","-v","approval=APPROVED_STAGING_BACKUP_ROLE",
+                     "-f",str(HERE/"grant_backup_access_v25.sql"),user="housework")
+            with service.open("a") as f:
+                f.write(f"[target_backup]\nhost={cls.root}\nport={PORT}\ndbname=target_v19\nuser=housework_backup\n")
+            cls.command(dump_arguments("target_backup",cls.archive24,SCHEMA_VERSION))
+        else:
+            cls.command(dump_arguments("target_v19",cls.archive24,SCHEMA_VERSION))
         cls.toc24=cls.command(["pg_restore","--list",str(cls.archive24)]).stdout
         validate_toc(cls.toc24,SCHEMA_VERSION)
         cls.command(restore_arguments("recovery_v24",cls.archive24))
@@ -211,7 +222,7 @@ class SupabaseRehearsalTest(unittest.TestCase):
             for action in ("SELECT email FROM public.members","SELECT * FROM public.outbox","SELECT * FROM public.flyway_schema_history","SELECT public.uuid_generate_v4()"):
                 with self.subTest(role=role,action=action):
                     # API roles NOLOGIN in real Supabase, but simulate their effective permissions via SET ROLE:
-                    r=self.psql("target_v19","-c",f"SET ROLE {role}; {action}; RESET ROLE",check=False)
+                    r=self.psql("target_v19","-c",f"BEGIN; SET LOCAL app.current_tenant_id='55555555-5555-4555-8555-555555555555'; SET LOCAL ROLE {role}; {action}; ROLLBACK",check=False)
                     self.assertNotEqual(r.returncode,0);self.assertIn("permission denied",r.stderr)
         self.assertEqual(self.psql("target_v19","-At","-c","SET ROLE anon; SELECT value FROM auth.fixture_marker").stdout.strip().splitlines()[-1],"provider-fixture")
 
@@ -249,9 +260,27 @@ class SupabaseRehearsalTest(unittest.TestCase):
             r=self.psql("target_v19","-At","-c",f"BEGIN; SET LOCAL app.current_tenant_id='{tenant}'; SELECT count(*) FROM scheduled_notification_deliveries; ROLLBACK",user="housework_app")
             self.assertIn(expected,r.stdout.splitlines())
         for role in ("anon","authenticated","service_role"):
-            r=self.psql("target_v19","-c",f"SET ROLE {role}; SELECT * FROM scheduled_notification_deliveries",check=False)
+            r=self.psql("target_v19","-c",f"BEGIN; SET LOCAL app.current_tenant_id='55555555-5555-4555-8555-555555555555'; SET LOCAL ROLE {role}; SELECT * FROM scheduled_notification_deliveries; ROLLBACK",check=False)
             self.assertNotEqual(r.returncode,0)
             self.assertIn("permission denied",r.stderr)
+
+    def test_archive_copy_counts_and_dedicated_backup_role(self):
+        with subprocess.Popen(["pg_restore","--data-only","--no-owner","--no-acl","--file=-",str(self.archive24)],
+                              env=self.env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as p:
+            counts=parse_copy_counts(p.stdout,SCHEMA_VERSION)
+            self.assertEqual(p.wait(timeout=60),0)
+        self.assertEqual(counts,{t:int(v.split(":")[0]) for t,v in self.fingerprints("target_v19","housework",SCHEMA_VERSION).items()})
+        if SCHEMA_VERSION==24:
+            return
+        cfg=Config("fixture","target_v19","housework_backup","fixture-password","age1"+"a"*58,"fixture-bucket")
+        r=self.psql("target_v19","-q","-At","-c",preflight_sql(),user="housework_backup")
+        self.assertEqual(checked_preflight(r.stdout,cfg)["history_ok"],True)
+        self.assertEqual(self.psql("target_v19","-At","-c","SELECT count(*) FROM members",user="housework_backup").stdout.strip(),"2")
+        for query in ("DELETE FROM members WHERE false","UPDATE members SET name='bad' WHERE false",
+                      "CREATE TABLE forbidden_fixture(id integer)","SET ROLE housework"):
+            denied=self.psql("target_v19","-c",query,user="housework_backup",check=False)
+            self.assertNotEqual(denied.returncode,0)
+            self.assertIn("permission denied",denied.stderr)
 
     def test_guard_rejects_unapproved_future_version(self):
         future=SCHEMA_VERSION+1

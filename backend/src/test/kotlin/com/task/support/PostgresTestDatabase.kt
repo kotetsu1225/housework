@@ -73,6 +73,7 @@ object PostgresTestDatabase {
         "member_metas",
         "outbox",
         "completed_domain_events",
+        "scheduled_notification_deliveries",
     )
 
     /**

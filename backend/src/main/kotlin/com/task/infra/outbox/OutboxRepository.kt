@@ -30,6 +30,12 @@ interface OutboxRepository {
         session: DSLContext,
     ): Boolean
 
+    /** Business eventId is stored inside payload; it is NOT outbox.id. Owner-only relay read. */
+    fun findByBusinessEventId(eventId: UUID, session: DSLContext): List<OutboxRecord>
+
+    /** Attempt to lock only this row if still PENDING. Null means contention or state changed. */
+    fun findPendingByIdForUpdateSkipLocked(id: UUID, session: DSLContext): OutboxRecord?
+
     fun update(record: OutboxRecord, session: DSLContext): OutboxRecord
     fun findById(id: UUID, session: DSLContext): OutboxRecord?
 }

@@ -6,7 +6,6 @@ import com.task.infra.database.Database
 import com.task.infra.pushSubscription.PushSubscriptionRepository
 import com.task.usecase.query.notifications.TomorrowNotDailyTaskQueryService
 import com.task.usecase.task.SendNotDailyTomorrowTaskNotificationsUseCase.ExecutionResult
-import org.slf4j.LoggerFactory
 
 /**
  * 明日実行すべき非毎日タスクの通知を、1 テナント分送るUseCase実装(#60)
@@ -24,8 +23,6 @@ class SendNotDailyTomorrowTaskNotificationsUseCaseImpl @Inject constructor(
     private val pushSubscriptionRepository: PushSubscriptionRepository,
     private val delivery: TenantPushNotificationDelivery,
 ) : SendNotDailyTomorrowTaskNotificationsUseCase {
-
-    private val logger = LoggerFactory.getLogger(this::class.java)
 
     override fun execute(
         input: SendNotDailyTomorrowTaskNotificationsUseCase.Input
@@ -57,25 +54,34 @@ class SendNotDailyTomorrowTaskNotificationsUseCaseImpl @Inject constructor(
 
             val subscriptionsByMember = pushSubscriptionRepository
                 .findActiveByMemberIds(targets.map { it.memberId }, session)
-                .associateBy { it.memberId }
+                .groupBy { it.memberId }
 
-            targets.mapNotNull { target ->
-                val subscription = subscriptionsByMember[target.memberId]
-                if (subscription == null) {
-                    logger.debug("購読なし: memberId=${target.memberId.value}")
-                    return@mapNotNull null
+            targets.flatMap { target ->
+                val subscriptions = subscriptionsByMember[target.memberId].orEmpty()
+                // Legacy previously picked one subscription. Worker addresses every active endpoint.
+                val selected = if (input.deadline == null) subscriptions.takeLast(1) else subscriptions
+                selected.map { subscription ->
+                    TenantPushNotificationDelivery.ScheduledMessage(
+                        memberId = target.memberId,
+                        subscription = subscription,
+                        title = "明日のタスクを確認しておきましょう！",
+                        items = listOf(TenantPushNotificationDelivery.Item(input.targetDate.toString(), target.tomorrowTaskNames.joinToString("\n") { "・${it.value}" })),
+                    )
                 }
-                TenantPushNotificationDelivery.Message(
-                    memberId = target.memberId,
-                    subscription = subscription,
-                    title = "明日のタスクを確認しておきましょう！",
-                    body = target.tomorrowTaskNames.joinToString("\n") { "・${it.value}" },
-                )
             }
         }
 
-        // 2. 送信(トランザクションの外)と 3. 期限切れ購読の無効化
-        val failures = delivery.deliver(input.tenantId, messages)
+        val deadline = input.deadline
+        val failures = if (deadline == null) {
+            delivery.deliver(input.tenantId, messages.map { message ->
+                TenantPushNotificationDelivery.Message(
+                    message.memberId, message.subscription, message.title,
+                    message.items.joinToString("\n") { it.text },
+                )
+            })
+        } else {
+            delivery.deliverScheduled(input.tenantId, "tomorrow", messages, deadline)
+        }
         return if (failures.isEmpty()) {
             ExecutionResult.Success
         } else {

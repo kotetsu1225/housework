@@ -10,9 +10,13 @@ import com.task.infra.outbox.DomainEventSerializer
 import com.task.infra.outbox.OutboxMessageAttributes
 import com.task.infra.outbox.OutboxRecord
 import com.task.infra.outbox.OutboxRepository
+import com.task.infra.outbox.OutboxStatus
 import com.task.infra.pubsub.PubSubClientFactory
 import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
+import java.time.Clock
+import java.time.Duration
+import org.jooq.DSLContext
 
 /**
  * outboxの`PENDING`行をPub/Subへpublishし、`PUBLISHED`に更新するリレー(issue #72)。
@@ -40,11 +44,16 @@ import java.util.concurrent.TimeUnit
  * `execute`のたびに作らずフィールドに1つだけ保持する。アプリ終了時は[close]でshutdownすること。
  */
 @Singleton
-class RelayOutboxEventsUseCaseImpl @Inject constructor(
+class RelayOutboxEventsUseCaseImpl constructor(
     private val databaseWithoutRLS: DatabaseWithoutRLS,
     private val outboxRepository: OutboxRepository,
     private val pubSubClientFactory: PubSubClientFactory,
+    private val clock: Clock,
 ) : RelayOutboxEventsUseCase, AutoCloseable {
+
+    @Inject constructor(databaseWithoutRLS: DatabaseWithoutRLS, outboxRepository: OutboxRepository,
+                        pubSubClientFactory: PubSubClientFactory) :
+        this(databaseWithoutRLS, outboxRepository, pubSubClientFactory, Clock.systemUTC())
 
     private val logger = LoggerFactory.getLogger(this::class.java)
 
@@ -54,14 +63,45 @@ class RelayOutboxEventsUseCaseImpl @Inject constructor(
     override fun execute(input: RelayOutboxEventsUseCase.Input): RelayOutboxEventsUseCase.Output {
         var publishedCount = 0
         var failedCount = 0
+        var deferredCount = 0
 
         // outboxのリレーは全テナントのPENDING行を横断して読むためRLSをバイパスする
         // (DatabaseWithoutRLSの許可リスト「outboxリレー」、issue #72)。
         databaseWithoutRLS.withTransaction { session ->
-            val pendingRecords = outboxRepository.findPendingForUpdateSkipLocked(session, input.batchSize)
-            logger.info("Found ${pendingRecords.size} pending outbox events to relay")
+            if (input.deadline != null) {
+                // Keep DB work within worker's publish/deadline reserve; legacy settings unchanged.
+                session.fetch("select set_config('statement_timeout', ?, true)", "2000")
+            }
+            val pendingRecords = input.eventId?.let { eventId ->
+                val source = outboxRepository.findByBusinessEventId(eventId, session).singleOrNull()
+                    ?: throw RelaySourceUnavailable("No unique outbox source for eventId")
+                when (source.status) {
+                    OutboxStatus.PUBLISHED, OutboxStatus.PROCESSED -> emptyList()
+                    OutboxStatus.FAILED -> throw RelaySourceUnavailable("Outbox event is FAILED; operator attention required")
+                    OutboxStatus.PENDING -> {
+                        val locked = outboxRepository.findPendingByIdForUpdateSkipLocked(source.id, session)
+                        if (locked == null) {
+                            val latest = outboxRepository.findById(source.id, session)
+                            if (latest?.status == OutboxStatus.PUBLISHED || latest?.status == OutboxStatus.PROCESSED) emptyList()
+                            else throw RelaySourceUnavailable("Outbox event is unavailable or locked")
+                        } else {
+                            check(locked.tenantId == source.tenantId &&
+                                DomainEventSerializer.extractEventId(locked.payload) == eventId) {
+                                "Outbox source changed while acquiring relay lock"
+                            }
+                            listOf(locked)
+                        }
+                    }
+                }
+            } ?: outboxRepository.findPendingForUpdateSkipLocked(session, input.batchSize)
+            if (pendingRecords.isNotEmpty()) logger.info("Found ${pendingRecords.size} pending outbox events to relay")
 
             pendingRecords.forEach { record ->
+                // Do not begin a vendor call if insufficient time remains; commit prior successes.
+                if (input.deadline?.let { Duration.between(clock.instant(), it).seconds < PUBLISH_TIMEOUT_SECONDS + 2 } == true) {
+                    deferredCount++
+                    return@forEach
+                }
                 try {
                     // publishの成功を確認してからDBを更新する(逆順だとイベントが欠落するため)。
                     // 二重publish自体はsubscriber側の冪等判定で吸収する(クラスKDoc参照)。
@@ -83,7 +123,8 @@ class RelayOutboxEventsUseCaseImpl @Inject constructor(
 
         return RelayOutboxEventsUseCase.Output(
             publishedCount = publishedCount,
-            failedCount = failedCount
+            failedCount = failedCount,
+            deferredCount = deferredCount,
         )
     }
 
@@ -126,6 +167,8 @@ class RelayOutboxEventsUseCaseImpl @Inject constructor(
             .putAttributes(OutboxMessageAttributes.SCHEMA_VERSION, OutboxMessageAttributes.CURRENT_SCHEMA_VERSION)
             .build()
     }
+
+    private class RelaySourceUnavailable(message: String) : IllegalStateException(message)
 
     companion object {
         private const val PUBLISH_TIMEOUT_SECONDS = 10L

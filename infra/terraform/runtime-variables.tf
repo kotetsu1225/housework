@@ -1,0 +1,95 @@
+variable "enable_runtime" {
+  description = "Create Cloud Run topology only after approved review; false preserves legacy #69/#70."
+  type        = bool
+  default     = false
+}
+
+variable "environment" {
+  type    = string
+  default = "staging"
+  validation {
+    condition     = contains(["staging", "production"], var.environment)
+    error_message = "Use separate staging and production projects/states."
+  }
+}
+
+variable "enable_schedule" {
+  type    = bool
+  default = false
+}
+
+variable "enable_push" {
+  type    = bool
+  default = false
+}
+
+variable "retire_legacy_subscriber" {
+  description = "Only after old pull stopped, backlog reconciled and push verified."
+  type        = bool
+  default     = false
+}
+
+variable "backend_image" {
+  description = "Immutable Artifact Registry image digest after publication."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.backend_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.backend_image))
+    error_message = "Pin backend image by digest."
+  }
+}
+
+variable "backup_image" {
+  description = "Audited pg_dump encryption/upload image digest; no default image."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.backup_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.backup_image))
+    error_message = "Pin backup image by digest."
+  }
+}
+
+variable "backup_bucket_name" {
+  description = "Unique preapproved backup bucket name (not Terraform state bucket)."
+  type        = string
+  default     = ""
+}
+
+variable "secret_refs" {
+  description = "Map environment names to existing Secret Manager secret IDs and numeric versions. Never values."
+  type = map(object({
+    secret_id = string
+    version   = string
+  }))
+  default = {}
+  validation {
+    condition     = alltrue([for v in values(var.secret_refs) : can(regex("^[0-9]+$", v.version)) && can(regex("^[A-Za-z0-9_-]+$", v.secret_id))])
+    error_message = "Use same-project secret IDs and immutable numeric versions."
+  }
+}
+
+variable "mail_provider" {
+  description = "Confirmed existing no-incremental-cost SMTP; logging only staging."
+  type        = string
+  default     = "logging"
+  validation {
+    condition     = contains(["logging", "smtp", "sendgrid"], var.mail_provider)
+    error_message = "Choose mail provider after validating budget."
+  }
+}
+
+variable "smtp_host" {
+  type    = string
+  default = "smtp.gmail.com"
+}
+
+variable "incomplete_job_cron" {
+  type    = string
+  default = "0 19 * * *"
+}
+
+variable "alert_channel_ids" {
+  description = "Existing verified notification channel IDs; no PII/email values."
+  type        = list(string)
+  default     = []
+}

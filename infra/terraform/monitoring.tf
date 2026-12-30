@@ -1,0 +1,109 @@
+# Standard metrics are available without emitting customer data. No external paid
+# uptime check or high-cardinality tenant identifiers.
+locals {
+  alert_specs = var.enable_runtime ? {
+    pubsub_oldest_warning = {
+      display   = "Pub/Sub oldest unacked > 2min"
+      filter    = "metric.type = \"pubsub.googleapis.com/subscription/oldest_unacked_message_age\" AND resource.type = \"pubsub_subscription\" AND resource.labels.subscription_id = \"housework-backend\""
+      threshold = 120
+      aligner   = "ALIGN_MAX"
+      duration  = "60s"
+    }
+    pubsub_oldest_critical = {
+      display   = "Pub/Sub oldest unacked > 5min"
+      filter    = "metric.type = \"pubsub.googleapis.com/subscription/oldest_unacked_message_age\" AND resource.type = \"pubsub_subscription\" AND resource.labels.subscription_id = \"housework-backend\""
+      threshold = 300
+      aligner   = "ALIGN_MAX"
+      duration  = "60s"
+    }
+    pubsub_dlq = {
+      display   = "Pub/Sub DLQ backlog"
+      filter    = "metric.type = \"pubsub.googleapis.com/subscription/num_undelivered_messages\" AND resource.type = \"pubsub_subscription\" AND resource.labels.subscription_id = \"domain-events-dead-letter-inspect\""
+      threshold = 0
+      aligner   = "ALIGN_MAX"
+      duration  = "60s"
+    }
+    api_5xx = {
+      display   = "API 5xx"
+      filter    = "metric.type = \"run.googleapis.com/request_count\" AND resource.type = \"cloud_run_revision\" AND resource.labels.service_name = \"housework-api\" AND metric.labels.response_code_class = \"5xx\""
+      threshold = 0
+      aligner   = "ALIGN_SUM"
+      duration  = "60s"
+    }
+    api_latency = {
+      display   = "API request p95 > 2s"
+      filter    = "metric.type = \"run.googleapis.com/request_latencies\" AND resource.type = \"cloud_run_revision\" AND resource.labels.service_name = \"housework-api\""
+      threshold = 2000
+      aligner   = "ALIGN_PERCENTILE_95"
+      duration  = "180s"
+    }
+  } : {}
+  log_alerts = var.enable_runtime ? {
+    scheduler_failure = {
+      display = "Scheduler delivery failure"
+      filter  = "resource.type=\"cloud_scheduler_job\" AND severity>=ERROR AND log_id(\"cloudscheduler.googleapis.com/executions\")"
+    }
+    backup_failure = {
+      display = "Backup execution failure"
+      filter  = "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"housework-backup\" AND severity>=ERROR"
+    }
+    outbox_failed = {
+      display = "Outbox failed rows"
+      filter  = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"housework-relay\" AND jsonPayload.metric=\"outbox_failed\" AND jsonPayload.value>0"
+    }
+    outbox_oldest_warning = {
+      display = "Outbox pending oldest >2min"
+      filter  = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"housework-relay\" AND jsonPayload.metric=\"outbox_pending_oldest_seconds\" AND jsonPayload.value>120"
+    }
+    outbox_oldest_critical = {
+      display = "Outbox pending oldest >5min"
+      filter  = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"housework-relay\" AND jsonPayload.metric=\"outbox_pending_oldest_seconds\" AND jsonPayload.value>300"
+    }
+    db_capacity = {
+      display = "DB size >350MB"
+      filter  = "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"housework-backup\" AND jsonPayload.metric=\"db_size_bytes\" AND jsonPayload.value>350000000"
+    }
+    db_connections = {
+      display = "DB connection usage >70%"
+      filter  = "resource.type=\"cloud_run_revision\" AND jsonPayload.metric=\"db_connection_utilization_ratio\" AND jsonPayload.value>0.7"
+    }
+  } : {}
+}
+
+resource "google_monitoring_alert_policy" "threshold" {
+  for_each              = local.alert_specs
+  display_name          = "Housework ${each.value.display}"
+  combiner              = "OR"
+  notification_channels = var.alert_channel_ids
+  conditions {
+    display_name = each.value.display
+    condition_threshold {
+      filter          = each.value.filter
+      comparison      = "COMPARISON_GT"
+      threshold_value = each.value.threshold
+      duration        = each.value.duration
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = each.value.aligner
+      }
+      trigger { count = 1 }
+    }
+  }
+  depends_on = [google_project_service.this]
+}
+
+resource "google_monitoring_alert_policy" "logs" {
+  for_each              = local.log_alerts
+  display_name          = "Housework ${each.value.display}"
+  combiner              = "OR"
+  notification_channels = var.alert_channel_ids
+  conditions {
+    display_name = each.value.display
+    condition_matched_log { filter = each.value.filter }
+  }
+  alert_strategy {
+    notification_rate_limit { period = "300s" }
+    auto_close = "1800s"
+  }
+  depends_on = [google_project_service.this]
+}

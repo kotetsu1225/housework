@@ -33,6 +33,17 @@ resource "google_pubsub_subscription" "housework_backend" {
   name  = "housework-backend"
   topic = google_pubsub_topic.domain_events.id
 
+  message_retention_duration = "604800s"
+  dynamic "push_config" {
+    for_each = var.enable_runtime && var.enable_push ? [1] : []
+    content {
+      push_endpoint = "${google_cloud_run_v2_service.runtime["events"].uri}/internal/events/pubsub"
+      oidc_token {
+        service_account_email = google_service_account.runtime["push-invoke"].email
+        audience              = google_cloud_run_v2_service.runtime["events"].uri
+      }
+    }
+  }
   ack_deadline_seconds         = 60
   enable_message_ordering      = false
   enable_exactly_once_delivery = false
@@ -87,7 +98,12 @@ resource "google_pubsub_topic_iam_member" "backend_publisher" {
   member = "serviceAccount:${google_service_account.housework_backend.email}"
 }
 
+moved {
+  from = google_pubsub_subscription_iam_member.backend_subscriber
+  to   = google_pubsub_subscription_iam_member.backend_subscriber[0]
+}
 resource "google_pubsub_subscription_iam_member" "backend_subscriber" {
+  count        = var.retire_legacy_subscriber ? 0 : 1
   subscription = google_pubsub_subscription.housework_backend.id
   role         = "roles/pubsub.subscriber"
   member       = "serviceAccount:${google_service_account.housework_backend.email}"
@@ -104,4 +120,19 @@ resource "google_pubsub_subscription_iam_member" "service_agent_subscriber" {
   subscription = google_pubsub_subscription.housework_backend.id
   role         = "roles/pubsub.subscriber"
   member       = local.pubsub_service_agent
+}
+
+
+resource "google_pubsub_topic_iam_member" "relay_publisher" {
+  count  = var.enable_runtime ? 1 : 0
+  topic  = google_pubsub_topic.domain_events.id
+  role   = "roles/pubsub.publisher"
+  member = "serviceAccount:${google_service_account.runtime["relay"].email}"
+}
+
+resource "google_service_account_iam_member" "pubsub_push_signer" {
+  count              = var.enable_runtime ? 1 : 0
+  service_account_id = google_service_account.runtime["push-invoke"].name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = local.pubsub_service_agent
 }

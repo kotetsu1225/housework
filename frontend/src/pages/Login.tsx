@@ -13,6 +13,7 @@ import { Input } from '../components/ui/Input'
 import { PasswordInput } from '../components/ui/PasswordInput'
 import { Alert } from '../components/ui/Alert'
 import { useAuth } from '../contexts/AuthContext'
+import { getLoginReturnPath } from '../utils/loginReturnPath'
 
 /** パスワードの最小文字数（バックエンドと同期） */
 const PASSWORD_MIN_LENGTH = 5
@@ -30,7 +31,7 @@ export function Login() {
   const [password, setPassword] = useState('')
   const [localError, setLocalError] = useState('')
 
-  const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/'
+  const from = getLoginReturnPath(location.state)
 
   // コンポーネントマウント時にエラーをクリア
   useEffect(() => {

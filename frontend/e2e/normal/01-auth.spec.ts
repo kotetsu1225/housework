@@ -16,14 +16,18 @@ test.describe('正常系 / 認証', () => {
     await page.getByRole('radio', { name: /母/ }).click()
     await page.getByLabel('パスワード', { exact: true }).fill('password123')
     await page.getByLabel('パスワード（確認）').fill('password123')
+    const registered = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/auth/register' &&
+      response.request().method() === 'POST'
+    )
     await page.getByRole('button', { name: '登録する' }).click()
+    expect((await registered).status()).toBe(201)
 
-    // ホームに遷移
-    await expect(page.getByRole('heading', { name: 'ホーム' })).toBeVisible()
+    // ホームへの遷移後、初回の通知許可ダイアログが表示される。
+    // Radix のモーダルは背後の Home をアクセシビリティツリーから隠すため、
+    // Home 見出しはダイアログを閉じてから確認する（表示順序に依存しない）。
     await expect(page).toHaveURL(/\/$/)
-
-    // 初回は通知許可モーダルが出る → 今はしない
-    await expect(page.getByText('通知を有効にしますか？')).toBeVisible()
+    await expect(page.getByRole('dialog', { name: '通知を有効にしますか？' })).toBeVisible()
     const savedAnswer = page.waitForResponse((response) =>
       new URL(response.url()).pathname === '/api/push-subscriptions/permission-answer' &&
       response.request().method() === 'POST'
@@ -31,6 +35,7 @@ test.describe('正常系 / 認証', () => {
     await page.getByRole('button', { name: '今はしない' }).click()
     expect((await savedAnswer).status()).toBe(204)
     await expect(page.getByText('通知を有効にしますか？')).toBeHidden()
+    await expect(page.getByRole('heading', { name: 'ホーム' })).toBeVisible()
 
     // 回答はサーバーに保存され、リロードしても再表示されない
     const restoredAnswer = page.waitForResponse((response) =>

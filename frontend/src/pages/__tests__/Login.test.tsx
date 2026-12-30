@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { AuthProvider } from '../../contexts/AuthContext'
 import { Login } from '../Login'
 import * as api from '../../api'
@@ -39,7 +39,12 @@ const createMockToken = (sub: string, role: string, tenantId: string | null = '0
   return `${header}.${payload}.signature`
 }
 
-const renderLoginPage = (route: string | { pathname: string; state: { from: { pathname: string } } } = '/login') => {
+function LocationProbe() {
+  const { pathname, search, hash } = useLocation()
+  return <div data-testid="login-return-location">{pathname}{search}{hash}</div>
+}
+
+const renderLoginPage = (route: string | { pathname: string; state: unknown } = '/login') => {
   return render(
     <MemoryRouter initialEntries={[route]}>
       <AuthProvider>
@@ -48,6 +53,7 @@ const renderLoginPage = (route: string | { pathname: string; state: { from: { pa
           <Route path="/register" element={<div>新規登録ページ</div>} />
           <Route path="/" element={<div>ホームページ</div>} />
           <Route path="/tasks" element={<div>タスクページ</div>} />
+          <Route path="/members/:memberId/completed" element={<LocationProbe />} />
         </Routes>
       </AuthProvider>
     </MemoryRouter>
@@ -168,6 +174,32 @@ describe('Login', () => {
 
     expect(await screen.findByText('タスクページ')).toBeInTheDocument()
     expect(api.loginApi).toHaveBeenCalledWith({ email: 'test@example.com', password: 'password' })
+  })
+
+  it('保護ルートの深いリンク・query・hashをログイン後も保持する', async () => {
+    const token = createMockToken('test-user', 'FATHER')
+    vi.mocked(api.loginApi).mockResolvedValue({ token, memberId: 'test-user', memberName: 'テストユーザー', role: 'FATHER' })
+    vi.mocked(api.getMember).mockResolvedValue({ id: 'test-user', name: 'テストユーザー', email: 'test@example.com', familyRole: 'FATHER', createdAt: '2026-01-01', updatedAt: '2026-01-01' })
+    renderLoginPage({
+      pathname: '/login',
+      state: { from: { pathname: '/members/test-user/completed', search: '?date=2026-12-30', hash: '#history' } },
+    })
+    fireEvent.change(screen.getByLabelText('メールアドレス'), { target: { value: 'test@example.com' } })
+    fireEvent.change(screen.getByLabelText('パスワード'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'ログイン' }))
+    expect(await screen.findByTestId('login-return-location')).toHaveTextContent('/members/test-user/completed?date=2026-12-30#history')
+  })
+
+  it('許可ルート以外が復帰先のhistory stateに入っていてもホームへ戻る', async () => {
+    const token = createMockToken('test-user', 'FATHER')
+    vi.mocked(api.loginApi).mockResolvedValue({ token, memberId: 'test-user', memberName: 'テストユーザー', role: 'FATHER' })
+    vi.mocked(api.getMember).mockResolvedValue({ id: 'test-user', name: 'テストユーザー', email: 'test@example.com', familyRole: 'FATHER', createdAt: '2026-01-01', updatedAt: '2026-01-01' })
+    renderLoginPage({ pathname: '/login', state: { from: { pathname: '/register' } } })
+    fireEvent.change(screen.getByLabelText('メールアドレス'), { target: { value: 'test@example.com' } })
+    fireEvent.change(screen.getByLabelText('パスワード'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'ログイン' }))
+    expect(await screen.findByText('ホームページ')).toBeInTheDocument()
+    expect(screen.queryByText('新規登録ページ')).not.toBeInTheDocument()
   })
 
   it.each(['存在しないアカウント', 'パスワード不一致'])('401で理由(%s)を公開しない', async (reason) => {

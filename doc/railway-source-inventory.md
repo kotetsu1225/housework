@@ -55,7 +55,7 @@ fi
 | DB サイズ | database_bytes とテーブル毎 total_bytes を記録。DB 現時点＋90 日成長見積が 350 MB を超える場合は警戒、Supabase 500 MB 枠に収まらないなら中止。物理サイズは Supabase の DB 使用量と同一ではなく、空き領域や管理 schema、復元後の索引も考慮して #123 で実測する。成長率は実測履歴がなければ未確認とする。 |
 | 接続数 | current_connections は一時点のみ。Cloud Run の owner/app の合計pool、max instances、migration/job/backup との合計が Supabase 実測接続上限の 70% 以下となる初期設定を #123 で検証。 |
 | row_counts / foreign_keys / orphan_counts | 10 テーブルの件数を復元先 V19 と V24 の比較基準にする。V19 にあるべき 8 FK が全て validated、孤児件数 0 を確認。members 0 件で他テーブルにデータがある場合は V22 が失敗するので中止。行数比較のみで内容の整合性を断定しない。 |
-| table_metadata / roles / role_memberships / table_acl / schema_acl / default_acl / sequences | 旧 owner、明示 grant、継承/grant option と sequence 定義を比較。#123 の復元時に意図しない PUBLIC/anon/authenticated/service_role 権限と RLS bypass を与えない。V19 の主キーは UUID のため sequence の増分実行は不要。予想外の sequence は別途用途照合（値変更はしない）。 |
+| table_metadata / roles / role_memberships / table_acl / schema_acl / default_acl / sequences | 旧 owner、明示 grant、継承/grant option と sequence 定義を比較。#123 の復元時に意図しない PUBLIC/anon/authenticated/service_role 権限と RLS bypass を与えない。V19 の主キーは UUID のため sequence の増分実行は不要。予想外の sequence は別途用途照合（値変更はしない）。V21 の全 public table への grant は Flyway history も含むため、#115 の回帰テストで確認した owner による明示 revoke（housework_app から Flyway history の権限を除く）を #123 の復元先 hardening/deny 検証に含める。適用済み migration を編集せず、本番への適用は別承認。 |
 | member_email_counts | dummy_email_count / invalid_email_count > 0 はログイン移行ブロッカー。下記の是正承認を待つ。件数 0 でも実際のユーザーがアドレスを覚えているかは別問題。 |
 | outbox / completed_domain_events | PENDING, PUBLISHED, PROCESSED, FAILED, other_status 各数、最古 PENDING age、PUBLISHED 未完了数、completed 行数を記録。V19 で PUBLISHED や未知 status がある場合は想定との差異として #118/#73 と照合。PENDING/FAILED/未完了 PUBLISHED を勝手に消したり完了扱いにしない。#126 で書込停止後あらためて確定値・drain を確認。 |
 

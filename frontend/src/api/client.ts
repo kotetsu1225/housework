@@ -10,14 +10,6 @@ import type { ApiErrorResponse } from '../types/api'
 
 /// <reference types="vite/client" />
 
-interface ImportMetaEnv {
-  readonly VITE_API_URL?: string
-}
-
-interface ImportMeta {
-  readonly env: ImportMetaEnv
-}
-
 /**
  * APIのベースURL
  * - 環境変数 VITE_API_URL が設定されている場合: そのURLを使用（本番環境）

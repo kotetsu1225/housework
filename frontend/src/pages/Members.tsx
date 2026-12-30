@@ -12,34 +12,9 @@ import { RoleSelector } from '../components/ui/RoleSelector'
 import { ProgressRing } from '../components/ui/ProgressRing'
 import { useMembers } from '../hooks/useMembers'
 import { isParentRole } from '../utils'
+import { getRankingMedal } from '../utils/memberRanking'
 import { getRoleLabel } from '../constants'
 import type { FamilyRole, Member } from '../types'
-
-/**
- * ランキングメダルを取得
- */
-export function getRankingMedal(rank: number): string {
-  switch (rank) {
-    case 1:
-      return '🥇'
-    case 2:
-      return '🥈'
-    case 3:
-      return '🥉'
-    default:
-      return `${rank}`
-  }
-}
-
-/**
- * メンバーのランキングを計算（ポイント順）
- */
-export function calculateMemberRank(members: Member[], memberId: string | undefined): number | null {
-  if (!memberId) return null
-  const rankedMembers = [...members].sort((a, b) => b.todayEarnedPoint - a.todayEarnedPoint)
-  const rankIndex = rankedMembers.findIndex((m) => m.id === memberId)
-  return rankIndex >= 0 ? rankIndex + 1 : null
-}
 
 /**
  * メンバーランキングカードコンポーネント

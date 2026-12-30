@@ -9,6 +9,9 @@ import com.task.domain.member.MemberRepository
 import com.task.domain.taskDefinition.TaskDefinitionRepository
 import com.task.domain.tenant.TenantRepository
 import com.task.infra.database.Database
+import com.task.infra.cloudtasks.OutboxWakeupEnqueuer
+import com.task.infra.cloudtasks.CloudTasksOutboxWakeupEnqueuer
+import com.task.infra.cloudtasks.NoopOutboxWakeupEnqueuer
 import com.task.infra.database.DatabaseWithoutRLS
 import com.task.infra.event.InMemoryDomainEventDispatcher
 import com.task.infra.member.MemberRepositoryImpl
@@ -57,6 +60,7 @@ import com.task.usecase.auth.RegisterFamilyUseCase
 import com.task.usecase.auth.RegisterFamilyUseCaseImpl
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
+import com.task.infra.config.RuntimeMode
 import com.task.infra.config.RuntimeSettings
 import com.task.infra.config.WorkerRole
 import com.task.domain.mail.MailSender
@@ -109,6 +113,18 @@ class AppModule(
             bind(HandleTaskDefinitionDeletedUseCase::class.java).to(HandleTaskDefinitionDeletedUseCaseImpl::class.java)
             return
         }
+
+        // API configuration creates only a lazy enqueuer, not an external client. Worker/legacy gets no-op.
+        val wakeup = if (runtime.mode == RuntimeMode.API) {
+            val settings = mapOf(
+                "OUTBOX_TASK_QUEUE" to "outbox.wakeup.queue",
+                "OUTBOX_RELAY_URI" to "outbox.wakeup.relayUri",
+                "OUTBOX_TASK_INVOKER_EMAIL" to "outbox.wakeup.invokerEmail",
+            ).mapNotNull { (env, key) -> appConfig.takeIf { it.hasPath(key) }?.getString(key)?.let { env to it } }
+                .toMap() + ("APP_RUNTIME_MODE" to "api")
+            CloudTasksOutboxWakeupEnqueuer(checkNotNull(CloudTasksOutboxWakeupEnqueuer.Config.fromEnvironment(settings)))
+        } else NoopOutboxWakeupEnqueuer
+        bind(OutboxWakeupEnqueuer::class.java).toInstance(wakeup)
 
         bind(MemberRepository::class.java).to(MemberRepositoryImpl::class.java)
         bind(TaskDefinitionRepository::class.java).to(TaskDefinitionRepositoryImpl::class.java)

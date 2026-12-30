@@ -8,6 +8,7 @@ import com.task.infra.config.RuntimeMode
 import com.task.infra.config.RuntimeSettings
 import com.task.infra.config.WorkerRole
 import com.task.infra.database.DatabaseConfig
+import com.task.infra.cloudtasks.OutboxWakeupEnqueuer
 import com.task.infra.database.DatabaseSchemaException
 import com.task.infra.pubsub.DomainEventSubscriber
 import com.task.infra.pubsub.PubSubClientFactory
@@ -28,6 +29,10 @@ import com.task.presentation.pushSubscriptions
 import com.task.presentation.configureWorkerRoutes
 import com.task.presentation.WorkerHandler
 import com.task.presentation.unavailableWorkerHandler
+import com.task.presentation.handleSchedulerJob
+import com.task.presentation.handleRelayJob
+import com.task.scheduler.ScheduledJobDispatcher
+import com.task.scheduler.RelayJobDispatcher
 import com.task.scheduler.DailyTaskGenerationScheduler
 import com.task.scheduler.DailyNotCompletedTaskNotificationScheduler
 import com.task.scheduler.NotDailyTomorrowTaskNotificationScheduler
@@ -135,6 +140,7 @@ internal class HttpRuntimeComponents(
     val startLegacy: Application.(RuntimeCleanup) -> Unit,
     val prepareRelayShutdown: Application.(RuntimeCleanup) -> Unit,
     val workerHandler: WorkerHandler = unavailableWorkerHandler,
+    val prepareApiShutdown: Application.(RuntimeCleanup) -> Unit = {},
 )
 
 private fun productionComponents(runtime: RuntimeSettings, config: Config) = HttpRuntimeComponents(
@@ -148,6 +154,19 @@ private fun productionComponents(runtime: RuntimeSettings, config: Config) = Htt
     jwtConfig = { attributes[guiceInjectorKey].getInstance(JwtConfig::class.java) },
     startLegacy = { cleanup -> startLegacyBackgroundJobs(cleanup) },
     prepareRelayShutdown = { cleanup -> registerPrivateRelayCleanup(cleanup) },
+    prepareApiShutdown = { cleanup ->
+        val enqueue = attributes[guiceInjectorKey].getInstance(OutboxWakeupEnqueuer::class.java)
+        if (enqueue is AutoCloseable) cleanup.add { enqueue.close() }
+    },
+    workerHandler = { endpoint, call ->
+        val injector = call.application.attributes[guiceInjectorKey]
+        when (endpoint.role) {
+            WorkerRole.SCHEDULER -> handleSchedulerJob(endpoint.path.substringAfterLast('/'), call,
+                injector.getInstance(ScheduledJobDispatcher::class.java))
+            WorkerRole.RELAY -> handleRelayJob(call, injector.getInstance(RelayJobDispatcher::class.java))
+            WorkerRole.EVENTS -> unavailableWorkerHandler(endpoint, call) // #122 owns this adapter.
+        }
+    },
 )
 
 internal fun Application.startHttpRuntime(runtime: RuntimeSettings, components: HttpRuntimeComponents) {
@@ -168,6 +187,7 @@ internal fun Application.startHttpRuntime(runtime: RuntimeSettings, components: 
             install(Resources)
             configurePublicCors()
             configureJwtAuth(components.jwtConfig(this))
+            if (runtime.mode == RuntimeMode.API) components.prepareApiShutdown(this, cleanup)
             configureApiRoutes()
         } else {
             // IAM is enforced by the private Cloud Run service; this application registers no customer routes.

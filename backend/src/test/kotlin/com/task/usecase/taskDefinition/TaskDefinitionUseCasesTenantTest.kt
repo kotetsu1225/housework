@@ -17,6 +17,8 @@ import com.task.domain.taskDefinition.TaskScope
 import com.task.domain.taskExecution.TaskExecutionRepository
 import com.task.domain.tenant.TenantId
 import com.task.infra.database.Database
+import com.task.infra.cloudtasks.OutboxWakeupEnqueuer
+import com.task.infra.outbox.OutboxStatus
 import com.task.infra.database.jooq.tables.references.OUTBOX
 import com.task.infra.database.jooq.tables.references.TASK_DEFINITIONS
 import com.task.infra.database.jooq.tables.references.TASK_EXECUTIONS
@@ -51,6 +53,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
+import java.util.UUID
 
 /**
  * issue #53 の受け入れ条件を実 DB で確かめる。
@@ -183,6 +186,69 @@ class TaskDefinitionUseCasesTenantTest {
             .where(OUTBOX.AGGREGATE_ID.eq(definitionOfA.id.value))
             .fetchOne(OUTBOX.TENANT_ID)
         assertEquals(tenantA.tenantId.value, outboxTenant)
+    }
+
+    @Test
+    fun `commit後にのみ業務eventIdでenqueueし、queue失敗を既に成立した削除の失敗に変えない`() {
+        val owner = PostgresTestDatabase.ownerDsl()
+        val family = TestFixtures.createTenantWithMember(owner, "queue家", "太郎", "queue@example.com")
+        val useCases = TestUseCases()
+        val definition = createDefinition(useCases, family.tenantId)
+        val enqueued = mutableListOf<UUID>()
+        val enqueuer = object : OutboxWakeupEnqueuer {
+            override fun enqueue(eventId: UUID) {
+                // A separate owner connection sees the outbox row only after the write committed.
+                val source = useCases.outboxRepository.findByBusinessEventId(eventId, owner).single()
+                assertEquals(OutboxStatus.PENDING, source.status)
+                assertTrue(source.id != eventId)
+                assertEquals(definition.id.value, source.aggregateId)
+                enqueued.add(eventId)
+                throw IllegalStateException("queue unavailable")
+            }
+        }
+        val deletion = DeleteTaskDefinitionUseCaseImpl(useCases.database, useCases.taskDefinitionRepository,
+            useCases.authorizationService, useCases.outboxRepository, enqueuer)
+        val output = deletion.execute(DeleteTaskDefinitionUseCase.Input(definition.id, family.tenantId, family.memberId))
+        assertEquals(definition.id, output.id)
+        assertEquals(1, enqueued.size)
+        assertEquals(OutboxStatus.PENDING, useCases.outboxRepository.findByBusinessEventId(enqueued.single(), owner).single().status)
+        assertEquals(true, owner.select(TASK_DEFINITIONS.IS_DELETED).from(TASK_DEFINITIONS)
+            .where(TASK_DEFINITIONS.ID.eq(definition.id.value)).fetchOne(TASK_DEFINITIONS.IS_DELETED))
+    }
+
+    @Test
+    fun `DBの実commitが失敗した削除ではCloud Tasks呼び出しゼロ`() {
+        val owner = PostgresTestDatabase.ownerDsl()
+        val family = TestFixtures.createTenantWithMember(owner, "rollback家", "太郎", "rollback-queue@example.com")
+        val useCases = TestUseCases()
+        val definition = createDefinition(useCases, family.tenantId)
+        val calls = mutableListOf<UUID>()
+        val enqueuer = object : OutboxWakeupEnqueuer {
+            override fun enqueue(eventId: UUID) { calls.add(eventId) }
+        }
+        val deletion = DeleteTaskDefinitionUseCaseImpl(useCases.database, useCases.taskDefinitionRepository,
+            useCases.authorizationService, useCases.outboxRepository, enqueuer)
+        val functionSql = """
+            CREATE FUNCTION test_fail_outbox_commit() RETURNS trigger LANGUAGE plpgsql
+            AS 'BEGIN RAISE EXCEPTION ''test commit failure''; RETURN NEW; END;'
+        """.trimIndent()
+        owner.execute(functionSql)
+        try {
+            owner.execute("""
+                CREATE CONSTRAINT TRIGGER test_outbox_commit_failure AFTER INSERT ON outbox
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_fail_outbox_commit()
+            """.trimIndent())
+            assertThrows(RuntimeException::class.java) {
+                deletion.execute(DeleteTaskDefinitionUseCase.Input(definition.id, family.tenantId, family.memberId))
+            }
+            assertEquals(emptyList<UUID>(), calls)
+            assertEquals(0, owner.fetchCount(OUTBOX))
+            assertEquals(false, owner.select(TASK_DEFINITIONS.IS_DELETED).from(TASK_DEFINITIONS)
+                .where(TASK_DEFINITIONS.ID.eq(definition.id.value)).fetchOne(TASK_DEFINITIONS.IS_DELETED))
+        } finally {
+            owner.execute("DROP TRIGGER IF EXISTS test_outbox_commit_failure ON outbox")
+            owner.execute("DROP FUNCTION IF EXISTS test_fail_outbox_commit()")
+        }
     }
 
     // --- ヘルパー(このテストファイル専用。support/ 配下は変更しない) ---

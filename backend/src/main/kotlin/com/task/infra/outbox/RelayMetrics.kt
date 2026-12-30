@@ -46,11 +46,11 @@ internal data class RelayMetricSample(val metric: RelayMetric, val value: Double
 internal class RelayMetricReporter(
     private val emit: (RelayMetricSample) -> Unit = { println(it.json()) },
 ) {
-    fun fallback(now: Instant, snapshot: () -> RelayMetricsSnapshot) {
+    fun fallback(now: () -> Instant, snapshot: () -> RelayMetricsSnapshot) {
         try {
             // Construct ALL samples first: query/validation failure must not
             // look like zero FAILED/PENDING or successful monitoring.
-            snapshot().samples(now).forEach(emit)
+            snapshot().samples(now()).forEach(emit)
         } catch (_: Exception) {
             emit(RelayMetricSample(RelayMetric.OUTBOX_MONITOR_ERROR, 1.0))
         }
@@ -75,7 +75,9 @@ internal fun relayMetricsSnapshot(session: DSLContext, effectiveBackendLimit: In
     // materializing payload, tenant ID, business ID or exception text.
     val failed = DSL.count().filterWhere(OUTBOX.STATUS.eq(OutboxStatus.FAILED.name))
     val oldest = DSL.min(OUTBOX.CREATED_AT).filterWhere(OUTBOX.STATUS.eq(OutboxStatus.PENDING.name))
-    val aggregates = session.select(failed, oldest).from(OUTBOX).fetchSingle()
+    val aggregates = session.select(failed, oldest).from(OUTBOX)
+        .where(OUTBOX.STATUS.in(OutboxStatus.FAILED.name, OutboxStatus.PENDING.name))
+        .fetchSingle()
     // Current database backend connections (including this monitoring read).
     // Not Supavisor client connections; that limit is a distinct staging/dashboard gate.
     val connections = session.fetchSingle(

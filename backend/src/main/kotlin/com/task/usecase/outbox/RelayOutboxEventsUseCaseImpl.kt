@@ -131,7 +131,7 @@ class RelayOutboxEventsUseCaseImpl constructor(
             if (cloudWorker) metrics.committed(publishedCreatedAt, clock.instant())
         } finally {
             if (cloudWorker && input.eventId == null) {
-                metrics.fallback(clock.instant()) {
+                metrics.fallback(clock::instant) {
                     val limit = System.getenv("DB_BACKEND_CONNECTION_LIMIT")?.toIntOrNull()
                         ?.takeIf { it > 0 } ?: error("Missing verified backend connection limit")
                     // Same owner-only outbox relay RLS reason: aggregate PENDING/FAILED across tenants.

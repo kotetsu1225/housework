@@ -14,6 +14,7 @@ import com.task.infra.database.jooq.tables.references.TENANTS
 import com.task.support.PostgresTestDatabase
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.DayOfWeek
 import java.time.Instant
@@ -25,6 +26,7 @@ import java.time.temporal.ChronoUnit
  * - task_definitions と task_recurrences の両方に同じ tenant_id が保存される
  * - スケジュール更新(recurrence の DELETE → INSERT)後も tenant_id が維持される
  */
+@Tag("integration")
 class TaskDefinitionRepositoryTenantTest {
 
     private val repository = TaskDefinitionRepositoryImpl()

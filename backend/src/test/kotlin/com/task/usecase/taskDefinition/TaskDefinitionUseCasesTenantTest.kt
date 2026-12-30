@@ -47,6 +47,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
@@ -60,6 +61,7 @@ import java.time.LocalDate
  * - 削除時に outbox へ書き込まれる行にも作成元テナントの tenant_id が入る(tenant スコープの
  *   トランザクションで INSERT でき、V24 の RLS を通ることの確認を兼ねる)
  */
+@Tag("integration")
 class TaskDefinitionUseCasesTenantTest {
 
     @AfterEach

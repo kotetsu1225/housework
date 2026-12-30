@@ -9,6 +9,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
@@ -17,6 +18,7 @@ import java.util.UUID
  * tenant はドメインイベントのpayloadではなく、outbox / completed_domain_eventsの
  * `tenant_id`列(エンベロープ)で運ぶ方式(OutboxRecord.ktのKDoc参照)。
  */
+@Tag("integration")
 class OutboxTenantTest {
 
     private val outboxRepository = OutboxRepositoryImpl()

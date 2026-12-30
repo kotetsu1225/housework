@@ -91,10 +91,16 @@ class RelayOutboxEventsUseCaseImpl @Inject constructor(
      * ファクトリから作ったPublisherをshutdownする。アプリ終了時に呼ぶこと。
      * 一度も[execute]が呼ばれておらずPublisherが未生成の場合は何もしない。
      */
-    override fun close() {
+    override fun close() = close(CLOSE_TIMEOUT_SECONDS)
+
+    /** Cloud Run gives the process a limited SIGTERM window; leave undelivered rows for retry. */
+    fun close(timeoutSeconds: Long) {
+        require(timeoutSeconds > 0) { "Publisher shutdown timeout must be positive" }
         if (publisherLazy.isInitialized()) {
             publisher.shutdown()
-            publisher.awaitTermination(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            if (!publisher.awaitTermination(timeoutSeconds, TimeUnit.SECONDS)) {
+                logger.warn("Publisher shutdown did not finish within its shutdown budget")
+            }
         }
     }
 

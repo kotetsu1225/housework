@@ -59,7 +59,7 @@ Run `npm ci`, `npm run lint`, `npm run test -- --run`, `node --test scripts/host
 `node scripts/hosting-build.mjs`, `npx playwright install chromium`,
 `node scripts/hosting-browser.mjs`. The latter serves the exact built bundle on loopback
 with a synthetic API and a model of config rules; not Google CDN, actual auth/RLS or CORS.
-Existing UI audit and real-app E2E workflow remain mandatory.
+Run `npx --yes firebase-tools@16.0.1 emulators:exec --project demo-housework --only hosting "node scripts/hosting-emulator-check.mjs"` to exercise the actual static configuration in a disposable demo project (no Cloud Run calls). Existing UI audit and real-app E2E workflow remain mandatory.
 
 After approved staging deployment, navigate preview HTTPS, validate response headers and
 rewrite order using curl/browser: /login, /members direct and refresh, unknown SPA route,

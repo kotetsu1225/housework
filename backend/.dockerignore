@@ -1,0 +1,9 @@
+.env*
+.idea
+.gradle
+build
+.git
+*.dump
+*.sql.gz
+*.pem
+*.key

@@ -28,5 +28,7 @@ jobs:
             exit 1
           fi
           node scripts/hosting-build.mjs
+      - name: Actual Hosting emulator (demo project; static paths only)
+        run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-housework --only hosting "node scripts/hosting-emulator-check.mjs"
       - run: npx playwright install --with-deps chromium
       - run: node scripts/hosting-browser.mjs

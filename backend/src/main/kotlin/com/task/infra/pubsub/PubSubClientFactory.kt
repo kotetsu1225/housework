@@ -67,11 +67,13 @@ class PubSubClientFactory @Inject constructor(
      * エミュレータ用のgRPCチャネル。ファクトリで1つだけ持ち回し、[close]でまとめてshutdownする。
      * emulatorHostが設定されていないとき(本番)はそもそも作られない。
      */
-    private val emulatorChannel: ManagedChannel? by lazy {
+    private val emulatorChannelDelegate = lazy {
         config.emulatorHost?.let { host ->
             ManagedChannelBuilder.forTarget(host).usePlaintext().build()
         }
     }
+
+    private val emulatorChannel: ManagedChannel? by emulatorChannelDelegate
 
     /**
      * Publisherを生成する。
@@ -159,6 +161,7 @@ class PubSubClientFactory @Inject constructor(
 
     /** ファクトリが保持しているエミュレータ用チャネルをshutdownする。本番では何もしない。 */
     override fun close() {
+        if (!emulatorChannelDelegate.isInitialized()) return
         emulatorChannel?.let { channel ->
             if (!channel.isShutdown) {
                 channel.shutdown()

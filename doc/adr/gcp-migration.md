@@ -3,7 +3,7 @@
 - 日付: 2026-12-30（JST）
 - 対応: [#119](https://github.com/kotetsu1225/housework/issues/119)、親 [#113](https://github.com/kotetsu1225/housework/issues/113)
 - 方針の状態: オーナー選択済み。実装時の初期パラメータを本 ADR で固定する。費用・性能・移行手順の実測、staging apply、本番切替の承認は別ゲートであり、**本 ADR のマージはそれらの許可ではない**。
-- 対象実装確認時点: MT ブランチ 68d04ebaafeb885dc20927031cd70ddf29562830。#19/#34 のマルチテナント契約は変更しない。V20〜V24 とアプリを一緒に移す。shopping/#75・V25以降は対象外。
+- 対象実装確認時点: MT ブランチ 68d04ebaafeb885dc20927031cd70ddf29562830。#19/#34 のマルチテナント契約は変更しない。V20〜V24 に加え、2026-12-30 オーナー追加承認済みの通知台帳 V25 (#121) を最終リリースでアプリと一緒に移す。shopping/#75 は対象外、shopping の未適用 migration は V26 以降予約（既存WIP/stashに触れない）。
 
 ## 1. 背景・要求・判断
 
@@ -96,7 +96,7 @@ Firebase Hosting は React/Vite SPA の `dist`。Cloud Run rewrite は Tokyo 対
 | outbox-relay | * * * * * | relay /internal/jobs/outbox-relay |
 | backup | 0 3 * * * | backup Job run API (OAuth) |
 
-scheduler は既存 TenantBatchRunner を使用し ACTIVE tenant を列挙、それぞれ tenant-local transaction に入る。許可 Job/妥当な schedule time/実行結果を区別。四つの業務jobは Cloud Scheduler の認証済み要求に対し論理 schedule time（retryで同一）を採用し、retry時に現在時刻から別日付を算出しない。5分 reminder は既存の55〜65分先の窓を保つ。Outbox fallback は時刻に紐づく業務job とは異なり、呼ばれた現在の PENDING を処理。重複・遅延を見越し generation の一意性、reminder の重なる窓、通知 run key/受信者/channel/送信履歴で通常重複抑制。既存実装だけでは不足する DB 変更は migration 番号の予約問題があるため #121 で先に承認を得る。V25 を勝手に使わない。通知は外部送信と DB COMMIT/ACK が原子的でないため、外部送信成功後記録前停止等では再送できる設計にし、欠落回避を優先する（exactly-once を約束しない）。対象tenantの失敗は他tenantの処理を止めないが、失敗分を記録し再処理できるまで成功扱いにしない。
+scheduler は既存 TenantBatchRunner を使用し ACTIVE tenant を列挙、それぞれ tenant-local transaction に入る。許可 Job/妥当な schedule time/実行結果を区別。四つの業務jobは Cloud Scheduler の認証済み要求に対し論理 schedule time（retryで同一）を採用し、retry時に現在時刻から別日付を算出しない。5分 reminder は既存の55〜65分先の窓を保つ。Outbox fallback は時刻に紐づく業務job とは異なり、呼ばれた現在の PENDING を処理。重複・遅延を見越し generation の一意性、reminder の重なる窓、通知 run key/受信者/channel/送信履歴で通常重複抑制。2026-12-30オーナー追加承認により、#121 は V25 の通知台帳（通常重複抑制・再送/欠落防止の run key / recipient / channel 記録）のみ実装可。台帳のtenant RLS・権限・一意性/回復/正常時の重複抑制を unit + 実DBで検証。V26以降は未適用 shopping 用予約、既存WIP/stash/migrationを変更しない。通知は外部送信と DB COMMIT/ACK が原子的でないため、外部送信成功後記録前停止等では再送できる設計にし、欠落回避を優先する（exactly-once を約束しない）。対象tenantの失敗は他tenantの処理を止めないが、失敗分を記録し再処理できるまで成功扱いにしない。
 
 Cloud Tasks queue `housework-outbox-relay`（東京、prod/staging project別）に、TaskDefinitionDeleted の登録を既存 transaction で commit 後、短い deadline（初期1秒、SDK自動retry無し）で eventId を enqueue。payload は既存 UUID eventId のみ、tenantIdは外から受け取らない。現行 OutboxRecord.id（行PK）と DomainEventSerializer の payload.eventId（業務イベントUUID）は別々に生成される。commit後の enqueue は既に保存した payload の eventId を再利用し、fast path は owner 許可リスト内で payload->>'eventId' を完全一致検索・行claim（#118）する。findById(eventId) は誤り。ゼロ/複数件なら誤処理せず非成功・監視、実行計画と増加量を測定。必要な index/migration は番号を先に承認する。queue task name はイベント ID から安定で分散したハッシュを組み込む（ALREADY_EXISTS は成功相当、task名のみを正しさの根拠にしない）。OIDC で relay の固定 URI に POST。未 commit のイベントは enqueue しない。enqueue failure/timeout は API の既に確定した成功を覆さず、PENDING を残して fallback が救済。レスポンス後の fire-and-forget は不可。既存の同期イベント(TaskExecution 等、#14 範囲)を Pub/Sub/Cloud Tasks へ移さない。
 
@@ -139,16 +139,16 @@ GCP サービス間は ADC とサービスID/OIDC、GitHub Actions の deploy �
 
 - 専用 `housework` owner login と `housework_app` non-owner login（NOBYPASSRLS, NOSUPERUSER, owner membershipなし、`SET ROLE housework` 拒否）。owner は必要な migration/所有 table・許可リストに限定し、managed admin credential を API/worker に渡さない。V21 の role 作成に必要なら管理者が先に app role を作り secret を設定しmigrationは既存分岐で進める。管理者による所有権/role初期化と通常 runtime を分ける。role bootstrap が成立しない場合は停止。
 - Free の direct endpoint は IPv6。標準 JDBC/Hikari を維持し、Cloud Run から IPv4 shared **session** pooler 5432 を優先（host は dashboard の Connect、推測しない）。`PGUSER=housework.<project-ref>`、`APP_PGUSER=housework_app.<project-ref>`、`JDBC_DATABASE_URL=jdbc:postgresql://<pooler-host>:5432/postgres?sslmode=verify-full&sslrootcert=<CA-file>` の形式。direct経路を使う場合は custom role 名のsuffix無し、ホスト名/ポート/SSL確認。passwordは環境変数から渡す。Supabase 側 SSL Enforcement を有効化、CA certificate の一致と hostname verify-full を実証（違うCA/ホストは接続拒否）。transaction pooler 6543 は prepared statements/session の差異があるため採らない。安易に paid IPv4 add-on/NATを使わない。
-- 既存 `SET LOCAL app.current_tenant_id` を同一 transaction で適用。schema validateとHikari再利用/commit/rollback/exception後の context leak 防止を A/B/未設定で実DB検証。owner の許可リストは維持。他テナントのread/write、owner/app設定取り違え、role escalationを拒否。V24後の RLS 対象11テーブル（8+ tenants/outbox/completed）を確認。
+- 既存 `SET LOCAL app.current_tenant_id` を同一 transaction で適用。schema validateとHikari再利用/commit/rollback/exception後の context leak 防止を A/B/未設定で実DB検証。owner の許可リストは維持。他テナントのread/write、owner/app設定取り違え、role escalationを拒否。歴史的V24時点のRLS対象11テーブル（8+ tenants/outbox/completed）を確認。最終V25の通知台帳もtenant RLS・権限/一意性を#121/#123で検証し容量/成長を費用見積へ加える。
 - Hikari 初期値（#123の測定で決定し #120と揃える）: api owner max1, app max3、scheduler owner max1/app max1、relay owner max1/app max1、events owner max1/app max1。全て minimumIdle=0、idleTimeout=60000ms、maxLifetime=600000ms、connectionTimeout=5000ms、validationTimeout=2000ms、keepaliveTime=0、startup fail-fast。既存 default10+10を本番で使わない。各 serviceの max instance ×pool を計算すると 2×4+3×2=14、migration1 + backup1 + admin/monitor 2 =18。revision rollout重複等は pool予算を追加（旧＋新 serviceで 28+4=32 の一時上限を仮定）。実測した Supabase direct/backend connection limit と shared pooler client limit の両方（platform留保分を引いた値）の70%以下であることを gate にする。必要なら max/poolを下げ、スキップ・無限retry・RLS弱体化なしで性能確認する。
-- Supabase Auth/Storage/Realtime/Data APIを使わない。Data API disable、Realtime publicationに Housework tableが無い、anon/authenticated/service_role/PUBLICに Housework table/sequence/function の不要grant/default privilegeがないことを、復元前後・V20〜V24後に検査。migrationを実行するrole毎の default privilege とglobalのfunction EXECUTEを確認。直接REST/GraphQLによるread/writeは無効、frontendに project keyを渡さない。管理APIや管理schemaの権限を壊さない。
+- Supabase Auth/Storage/Realtime/Data APIを使わない。Data API disable、Realtime publicationに Housework tableが無い、anon/authenticated/service_role/PUBLICに Housework table/sequence/function の不要grant/default privilegeがないことを、復元前後・V20〜V25後に検査。migrationを実行するrole毎の default privilege とglobalのfunction EXECUTEを確認。直接REST/GraphQLによるread/writeは無効、frontendに project keyを渡さない。管理APIや管理schemaの権限を壊さない。
 - Free 500MB DB、Nano shared CPU/500MB RAM、5GB/月 egress（**organization合計**）、2 active free projects、1週間低利用時pauseあり。freeのbackup download/PITRを前提にしない。警戒ラインは現在+90日推定 350MB/500MB、控除前実測月間流量3.5GB/5GB（staging含む）、disk 2GBのWAL/temp等も監視。Free project 2枠/既存利用量/実version/提供可否は未確認。容量超過、低活動pause、read-only化、I/O/接続/性能不足ならオーナー判断。無断Pro化不可。
 
 参照: [Supabase connect](https://supabase.com/docs/guides/database/connecting-to-postgres)、[roles](https://supabase.com/docs/guides/database/postgres/roles)、[pooling limits](https://supabase.com/docs/guides/database/connecting-to-postgres/pooling-and-limits)、[SSL enforcement](https://supabase.com/docs/guides/platform/ssl-enforcement)、[Data API](https://supabase.com/docs/guides/api/securing-your-api)、[billing and quotas](https://supabase.com/docs/guides/platform/billing-on-supabase)、[DB/disk size](https://supabase.com/docs/guides/platform/database-size)、[Free backups](https://supabase.com/kb/faqs/platform/free-plan-backups)。
 
 ### 4.1 移行と定常 backup
 
-#123 は匿名 V19 fixture → restore → Flyway V20〜24 → validate/件数/関連/sequence/role/RLS/API を実行する。承認後に実dumpで検証（配布先・保持期間・アクセスを限定）。`pg_dump --format=custom` で Housework 管理object（flyway_schema_historyを含む）だけ抽出し、Supabase 管理schema/extensions/管理role を持ち込まない。既存元role・grant を調査した上で `pg_restore --no-owner --no-acl` を採用する場合は owner/GRANT の再付与スクリプトを明示しテスト（V24 tenants write revokeも保持）。空 DB に role を bootstrap する順序/SET ROLE を確認し、restoreでエラーが1件でもあれば停止。適切な PG client major の使用、`pg_restore --list`、restore exit code・件数比較、Flyway checksum を記録する。旧環境の個人値はログやIssueに出さない。
+#123 は匿名 V19 fixture → restore → Flyway V20〜25（V25通知台帳含む最終release）→ validate/件数/関連/sequence/role/RLS/API を実行する。#115フィクスチャのV24までの検証はMT歴史的基準として維持。承認後に実dumpで検証（配布先・保持期間・アクセスを限定）。`pg_dump --format=custom` で Housework 管理object（flyway_schema_historyを含む）だけ抽出し、Supabase 管理schema/extensions/管理role を持ち込まない。既存元role・grant を調査した上で `pg_restore --no-owner --no-acl` を採用する場合は owner/GRANT の再付与スクリプトを明示しテスト（V24 tenants write revokeも保持）。空 DB に role を bootstrap する順序/SET ROLE を確認し、restoreでエラーが1件でもあれば停止。適切な PG client major の使用、`pg_restore --list`、restore exit code・件数比較、Flyway checksum を記録する。旧環境の個人値はログやIssueに出さない。
 
 定常バックアップは毎日03:00 JSTの専用 Job で snapshot-consistent dump（並列 dumpは使わない）を作り、承認済み暗号鍵で **転送前に暗号化**して東京 private GCS bucket（uniform bucket-level access, public access prevention）へ日付/version付きobjectで書く。例えば公開鍵暗号方式を使い、復号秘密鍵はオーナー管理の別安全保管先、backup SAに渡さない。job は接続/PG client、対象schema/restore権限の契約を検証してからダンプし、DB書込不可の専用dump role（RLS含む必要な read access のみ; 全テナント dump に必要な管理経路は #123 で事前承認・実証）を使用する。owner 等を使わざるを得ない場合も専用 Jobのみ・transaction read-only・資格情報を保護し、backup runtimeからアプリの bypass を拡張しない。dump/checksum/manifest（PG version, Flyway version, SHA256, created_at, countsを個人情報無しで）に対し署名や暗号化・権限境界を明確にし、ログにdump内容・passwordなし。平文をjob外保存しない。GCS 保持7日＋soft-delete保持7日（料金に含める）、state bucketとは別、上書き禁止、復元検証済の最新dumpを確保した上で期限管理。restore operator は別権限で検証用DBに復元し、切替前/毎月に実測。backupが成功しても復元実証が無ければRTOは未確認。
 
@@ -242,7 +242,7 @@ flowchart TD
 #70 基盤PR統合後に #122 実装、#70 の実push受入は #124と合同。#67本番棚卸しは承認済read-only接続のみ。#123/#124は owner の承認後のみ stagingのFree resource作成・apply、#125 staging Hosting/preview 権限と本番DNSから隔離。#126 で実施前の release SHA/digest/CI、gcloudプロジェクト、Terraform plan、最終費用、停止/復旧目標、ユーザー周知文（旧JWT失効・email login、dummy email対策）、バックアップRTO/RPOをレビューする。main merge、prod apply、書込停止、データ移行、DNS切替を明示承認。既存利用者への通知テストはしない。
 
 1. 旧 Railway/Vercelの現行デプロイ/設定/DNS・DB版を秘密無しで記録し、旧環境の write maintenance と job/relay/pull停止の手段確定。Outbox PENDING/PUBLISHED/FAILED/DLQの件数・eventIdの照合（機密値を公開しない）。旧環境がPub/Sub未稼働なら既存in-process pollingの状態確認。旧consumer/relayを無断停止してPUBLISHEDを放置しない。切替中は旧新同時に実DBへ書かない。
-2. 停止了承後旧書込を止め、既処理job/queue/consumer を drain・状態確認し final consistent dump を取得、暗号化して保持。Supabaseへrestoreし migrate jobを単独実行。V20〜24/validate、counts/関連/sequence/role権限/2家族隔離、email login、通知fake/合成イベント。NGは新DB公開しない。旧DBは書込停止までの状態を保持。
+2. 停止了承後旧書込を止め、既処理job/queue/consumer を drain・状態確認し final consistent dump を取得、暗号化して保持。Supabaseへrestoreし migrate jobを単独実行。V20〜25/validate、counts/関連/sequence/role権限/2家族隔離、email login、通知fake/合成イベント。NGは新DB公開しない。旧DBは書込停止までの状態を保持。
 3. Pub/Sub push consumer稼働→worker→API→Hostingを準備、合成TaskDefinitionDeletedをPENDINGからPUBLISHED→completedまで検証、DLQ/失敗アラート着信。PUBLISHED残存・unresolved FAILED・DLQ があれば本番切替停止。旧pullの削除やsubscription新設に伴うイベント喪失を避ける。旧JWT拒否/旧データ login、API、UI/HTTPS/PWA/通知scopeを stg で確認。旧サービスでの新規書込を止めたまま本番 DNS 変更と release切替の個別承認待ち。
 4. owner承認の main merge・prod URL切替後、新環境だけ書込みを許可。次の6/19/20時・5分リマインダー・毎分 fallback・DLQ・費用・backupを確認する。旧サービスやdomainの解約/停止/削除は別Issue #127、7日後・復元検証・他サービス依存確認の別承認。
 5. ロールバックは移行先の新規書込を先に確認する。新規書込無しなら旧routing・旧revision・旧DBに戻し、旧jobとevent backlogを整合させる。新環境で既に書込がある場合は双方をwrite停止し、両DBの取得済snapshotと差分・未配送eventを保存、owner判断のデータ整合が済むまで旧dumpを戻したりデータ消去しない。本番DBへ向けた単純code rollbackのみでは不可。Pub/Sub false に戻すだけではPUBLISHEDは再処理されない。停止時間/RTO、SHA256/件数、digest/DNS revision、新規書込有無、解除時刻を runbook に記録する。
@@ -256,7 +256,7 @@ flowchart TD
 | #69/doc/gcp-setup.md | 90日無料trialの記述 | #69 §0 では通常JPY請求/既存state、無料trial前提を廃止。state/budget再作成禁止、#124で照合。 |
 | #70/#73 | pull subscription/JSON鍵 and publish順序 | 基盤PRで既存topic/DLQ契約再利用。#70/#122/#124でpush OIDC・DLQ・旧drain、#126で本番承認。 |
 | #67 | V19確認時点が古い、dump即時復元可能との説明 | 新規 read-only 棚卸し、backup権限・サイズ・実復元・RTO/RPO を#123/#126で証明。 |
-| #75/#76/#77 | profile拡張 GCSのJSON鍵前提 / migration予約 | 本計画の完了後のみ。GCS/ADC方針を維持、Supabase Auth/Storage へ移さない。V25以降の番号を侵さない。 |
+| #75/#76/#77 | profile拡張 GCSのJSON鍵前提 / migration予約 | 本計画の完了後のみ。GCS/ADC方針を維持、Supabase Auth/Storage へ移さない。通知台帳V25はオーナー承認により#121限定。V26以降の番号を侵さない。 |
 
 過去のハンドオフのうち上記の実行方式・期間は事実として残すが、本番手順は本 ADR と #113、後続Issue の最新版に従う。具体的な実装/運用変更時に各担当が該当文書を更新する。起票済 #113/#119/#120/#121/#122/#123/#124/#125/#126 および #15/#34/#67/#69/#70/#73/#75 は採択構成に修正済。本 ADR だけを追加する #119 ではアプリ・DB・IaCに変更しない。
 
@@ -267,7 +267,7 @@ flowchart TD
 | 検証 | 受入（実環境の証跡が必要なものは owner 承認後） |
 | --- | --- |
 | #114 CI | JDK21 / Gradle 8.14 / Testcontainers PG17 / PubSub emulator、frontend npm ci, npm test -- --run, npm run build, npm run lint。unit/ITの失敗/環境制約をgreen扱いしない。 |
-| #115/#118/#123 DB | V19 fixtureのV20〜24、restore/権限/tenant A/B、未設定 context 拒否、再利用漏れ無し、role escalation拒否、appのflyway_schema_history SELECT/INSERT/UPDATE/DELETE 拒否、REST/GraphQL拒否、outbox競合/二重配送/publish成功後commit失敗、取得済eventId no-op、PG versionと実接続上限/容量/egress・backup復元時間。 |
+| #115/#118/#123 DB | V19 fixtureのV20〜24（#115歴史的基準）と最終V25（#121/#123通知台帳含む）、restore/権限/tenant A/B、未設定 context 拒否、再利用漏れ無し、role escalation拒否、appのflyway_schema_history SELECT/INSERT/UPDATE/DELETE 拒否、REST/GraphQL拒否、outbox競合/二重配送/publish成功後commit失敗、取得済eventId no-op、PG versionと実接続上限/容量/egress・backup復元時間。 |
 | #120/#121/#122 runtime | 知らないmode/role/必須設定欠落拒否、api/internal 404、worker/customer API 404、role間routeなし、startup migrateなし、同じimageでmigrate exit0/失敗非0。clockで日跨ぎ・55/65分境界、冪等 run key、partial failure、commit失敗→enqueue無し、commit成功→enqueue失敗/PENDING維持、並行fallback、queue retry/ACK、PubSub envelope/正常または既処理204/異常non2xx と実DB検証。 |
 | #124 Terraform / IAM / cost | fmt -check / validate / plan をレビュー、秘密値無し、承認済staging apply後drift無し。未認証、誤 audience/cross-SA、過剰権限、numeric secret version/別project secret拒否、DLQ、backupの失敗/復旧、負荷でcold start・pool・quota・cost/net/grossを実測。 |
 | #116/#117/#125 UI | frontend unit/build/lint/ui:audit/Playwright 全PASS、メールログイン・register・旧JWT rejection・2family isolation・deep link・same-origin・PWA/SSL/更新・通知click。 |
@@ -280,7 +280,7 @@ flowchart TD
 ADRのみ（コード/IaC・本番変更無し）。対象 MT 68d04ebaafeb885dc20927031cd70ddf29562830 の独立clone、Node v24.24.0/npm 11.21.3、JDK21:
 
 - `cd frontend && npm ci && npm test -- --run && npm run build`: 実行成功、30 test files / 308 tests PASS、Vite production build 成功。既存警告あり。
-- `cd backend && ./gradlew test --no-daemon`: wrapper Gradle 8.14 の取得が `java.net.SocketException: Network is unreachable` で停止（test 実行前、合格件数は未確認）。Docker CLI 未導入のため Testcontainers 実行不可。この環境制約はコード不具合と断定しないが、#113の全unit green条件は未達。#114 の CI 成功結果を添付して最終レビューする。
+- `cd backend && ./gradlew test --no-daemon`: wrapper Gradle 8.14 の取得が `java.net.SocketException: Network is unreachable` で停止（test 実行前、合格件数は未確認）。Docker CLI 未導入のため Testcontainers 実行不可。この環境制約はコード不具合と断定しないが、#113の全unit green条件は未達。#114 baseline CI の MT 13307b10 で backend 133/133、unit46/46、frontend 308/308 合格を確認済み。ADR branch の最新headでも同suiteを確認して最終レビューする。
 - lint は #82 の受入で独立検証、既存 MT は設定欠落問題があるため本ADRで変更しない。
 - staging/prod apply、DB/通知接続、DNS、課金、復元、実負荷の操作なし。実装・実行ゲートは未承認。
 

@@ -1,14 +1,18 @@
 locals {
   runtime_services = var.enable_runtime && var.enable_http_services ? {
-    api       = { mode = "api", role = "", max = 2, concurrency = 4, timeout = "55s", app_pool = "3" }
+    api       = { mode = "api", role = "", max = var.api_max_instances, concurrency = 4, timeout = "55s", app_pool = tostring(var.api_app_pool_size) }
     scheduler = { mode = "worker", role = "scheduler", max = 1, concurrency = 1, timeout = "180s", app_pool = "1" }
     relay     = { mode = "worker", role = "relay", max = 1, concurrency = 1, timeout = "55s", app_pool = "1" }
     events    = { mode = "worker", role = "events", max = 1, concurrency = 1, timeout = "55s", app_pool = "1" }
   } : {}
-  runtime_accounts  = var.enable_runtime ? toset(["api", "scheduler", "relay", "events", "migrate", "backup", "schedule-invoke", "tasks-invoke", "push-invoke", "backup-invoke"]) : toset([])
-  db_keys           = toset(["JDBC_DATABASE_URL", "PGUSER", "PGPASSWORD", "APP_PGUSER", "APP_PGPASSWORD", "DB_CA"])
-  mail_keys         = var.mail_provider == "smtp" ? toset(["SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_ADDRESS"]) : var.mail_provider == "sendgrid" ? toset(["SENDGRID_API_KEY", "SENDGRID_FROM_ADDRESS"]) : toset([])
-  notification_keys = setunion(toset(["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]), local.mail_keys)
+  runtime_accounts = var.enable_runtime ? toset(["api", "scheduler", "relay", "events", "migrate", "backup", "schedule-invoke", "tasks-invoke", "push-invoke", "backup-invoke"]) : toset([])
+  # During a rollout old/new revisions can overlap: twice steady pools,
+  # plus migration, backup, and two admin/operator connections.
+  steady_connections  = var.api_max_instances * (1 + var.api_app_pool_size) + 6
+  rollout_connections = 2 * local.steady_connections + 4
+  db_keys             = toset(["JDBC_DATABASE_URL", "PGUSER", "PGPASSWORD", "APP_PGUSER", "APP_PGPASSWORD", "DB_CA"])
+  mail_keys           = var.mail_provider == "smtp" ? toset(["SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_ADDRESS"]) : var.mail_provider == "sendgrid" ? toset(["SENDGRID_API_KEY", "SENDGRID_FROM_ADDRESS"]) : toset([])
+  notification_keys   = setunion(toset(["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]), local.mail_keys)
   account_secrets = {
     api       = setunion(local.db_keys, local.notification_keys, toset(["JWT_SECRET"]))
     scheduler = setunion(local.db_keys, local.notification_keys)
@@ -42,6 +46,12 @@ resource "terraform_data" "runtime_guard" {
     precondition {
       condition     = !var.enable_runtime || (var.region == "asia-northeast1" && var.backend_image != "" && var.backup_image != "" && var.backup_bucket_name != "" && var.db_backend_connection_limit > 0)
       error_message = "Tokyo, immutable images and audited backup configuration are required."
+    }
+    precondition {
+      condition = !var.enable_runtime || (
+        local.rollout_connections <= floor(0.7 * min(var.db_backend_connection_limit, var.db_pooler_client_connection_limit))
+      )
+      error_message = "Measured backend and pooler client effective limits must each cover rollout peak at <=70%. Reduce API instance/app pool cap or obtain owner decision."
     }
     precondition {
       condition     = !var.enable_runtime || alltrue([for k in setunion(values(local.account_secrets)...) : contains(keys(var.secret_refs), k)])

@@ -93,7 +93,7 @@ error log and backup Job error log alerts require real failure injection.
 **Additional structured metrics are a deployment gate**, not claimed complete:
 relay logs must emit numeric `jsonPayload.metric` / `jsonPayload.value`
 for `outbox_failed` and `outbox_pending_oldest_seconds`, backup image emits
-`db_size_bytes`, relay measures `db_connection_utilization_ratio` against separately verified effective DB backend ceiling; Supavisor client quota is independently checked. The numeric limit is required before runtime plan. No
+`db_size_bytes`, relay measures `db_connection_utilization_ratio` against separately verified effective DB backend ceiling; Supavisor client quota is independently checked. Both numeric current backend and session-pooler client limits are required before runtime plan; Terraform enforces rollout peak = 2 × (API max × (1 + app pool) + 6) + 4 at ≤70% of the smaller measured ceiling. ADR default yields 32; lower API max/pool settings may be required and must be load tested. No
 tenant ID, payload, personal info, SQL, or password. Backup age >24h must
 be measured by actual successful encrypted object/manifest timestamp; Scheduler
 API success does not prove backup. Validate producer and every filter in

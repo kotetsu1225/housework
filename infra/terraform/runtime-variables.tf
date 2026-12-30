@@ -131,3 +131,33 @@ variable "api_allowed_origins" {
     error_message = "Use exact HTTPS origin host with no wildcard/path/query."
   }
 }
+
+variable "db_pooler_client_connection_limit" {
+  description = "Measured effective session-pooler client connection ceiling (after reservations)"
+  type        = number
+  default     = 0
+  validation {
+    condition     = var.db_pooler_client_connection_limit >= 0 && floor(var.db_pooler_client_connection_limit) == var.db_pooler_client_connection_limit
+    error_message = "Use a non-negative integer; zero blocks runtime."
+  }
+}
+
+variable "api_max_instances" {
+  description = "ADR default 2; may decrease after measured connection limits"
+  type        = number
+  default     = 2
+  validation {
+    condition     = contains([1, 2], var.api_max_instances)
+    error_message = "API instance cap may only be reduced to one."
+  }
+}
+
+variable "api_app_pool_size" {
+  description = "ADR default 3; may decrease after measured connection limits"
+  type        = number
+  default     = 3
+  validation {
+    condition     = contains([1, 2, 3], var.api_app_pool_size)
+    error_message = "API application pool cap must be 1 through 3."
+  }
+}

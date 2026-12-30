@@ -36,15 +36,16 @@ override_data {
 }
 
 variables {
-  project_id                  = "housework-synthetic-test"
-  billing_account             = "000000-000000-000000"
-  db_backend_connection_limit = 40
-  enable_runtime              = true
-  enable_http_services        = true
-  api_allowed_origins         = ["https://housework-synthetic-test.web.app"]
-  backend_image               = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  backup_image                = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backup@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-  backup_bucket_name          = "housework-synthetic-test-backup"
+  project_id                        = "housework-synthetic-test"
+  billing_account                   = "000000-000000-000000"
+  db_backend_connection_limit       = 60
+  db_pooler_client_connection_limit = 100
+  enable_runtime                    = true
+  enable_http_services              = true
+  api_allowed_origins               = ["https://housework-synthetic-test.web.app"]
+  backend_image                     = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  backup_image                      = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backup@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  backup_bucket_name                = "housework-synthetic-test-backup"
   secret_refs = {
     JDBC_DATABASE_URL            = { secret_id = "jdbc", version = "1" }
     PGUSER                       = { secret_id = "owner-user", version = "1" }
@@ -199,4 +200,27 @@ run "reject_missing_api_origins" {
     api_allowed_origins = []
   }
   expect_failures = [terraform_data.runtime_guard[0]]
+}
+
+
+run "reject_rollout_connection_overcommit" {
+  command = plan
+  variables {
+    db_backend_connection_limit       = 40
+    db_pooler_client_connection_limit = 40
+  }
+  expect_failures = [terraform_data.runtime_guard[0]]
+}
+run "reduced_api_pool_fits_lower_measured_limits" {
+  command = plan
+  variables {
+    db_backend_connection_limit       = 40
+    db_pooler_client_connection_limit = 40
+    api_app_pool_size                 = 2
+    api_max_instances                 = 1
+  }
+  assert {
+    condition     = google_cloud_run_v2_service.api["api"].template[0].scaling[0].max_instance_count == 1
+    error_message = "Reduced API cap must be reflected in actual service."
+  }
 }

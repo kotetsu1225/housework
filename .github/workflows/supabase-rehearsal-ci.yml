@@ -1,0 +1,62 @@
+name: Supabase offline rehearsal
+
+on:
+  pull_request:
+    paths:
+      - 'backend/db/manual/supabase/**'
+      - 'infra/backup/**'
+      - 'backend/db/migration/**'
+      - '.github/workflows/supabase-rehearsal-ci.yml'
+  push:
+    branches: [main, 'feature/topic-multitenant']
+    paths:
+      - 'backend/db/manual/supabase/**'
+      - 'infra/backup/**'
+      - 'backend/db/migration/**'
+      - '.github/workflows/supabase-rehearsal-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    container: postgres:17-bookworm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test runner
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3 age
+      - name: Unit tests (archive scope and readiness evidence)
+        working-directory: backend/db/manual/supabase
+        run: python3 -B test_plans.py
+      - name: Backup pipeline unit tests
+        run: python3 -B infra/backup/test_runner.py
+      - name: Actual age encryption round-trip (synthetic)
+        run: python3 -B infra/backup/test_age.py
+      - name: PG17 synthetic archive restore and role verification
+        run: |
+          postgres --version
+          pg_dump --version
+          pg_restore --version
+          runuser -u postgres -- python3 -B backend/db/manual/supabase/test_rehearsal.py
+      - name: Final V25 synthetic restore, ledger and ACL baseline (requires actual #121 migration)
+        run: runuser -u postgres -- env HW_REHEARSAL_SCHEMA_VERSION=25 python3 -B backend/db/manual/supabase/test_rehearsal.py
+  backup-image-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backup container
+        run: docker build -f infra/backup/Dockerfile -t housework-backup-ci .
+      - name: Missing credentials fail closed without cloud access
+        run: |
+          set +e
+          output=$(docker run --rm housework-backup-ci)
+          status=$?
+          set -e
+          test "$status" -ne 0
+          printf '%s' "$output" | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x=={"severity":"ERROR","metric":"backup_success","value":0,"stage":"invalid_config"}'

@@ -28,12 +28,15 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlinx.serialization.json.Json
 import org.testcontainers.gcloud.PubSubEmulatorContainer
 import java.time.Instant
+import java.time.Clock
+import java.time.ZoneOffset
 import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -192,6 +195,11 @@ class RelayOutboxEventsTest {
             assertEquals(1, output2.failedCount)
             assertEquals(OutboxStatus.FAILED, findOutboxStatus(record.id))
             assertEquals(2, findOutboxRetryCount(record.id))
+            val failureType = PostgresTestDatabase.ownerDsl()
+                .select(OUTBOX.ERROR_MESSAGE).from(OUTBOX).where(OUTBOX.ID.eq(record.id))
+                .fetchOne(OUTBOX.ERROR_MESSAGE)
+            assertTrue(failureType != null && failureType.matches(Regex("[A-Za-z_][A-Za-z0-9_]*(?::[A-Z_]+)?")))
+            assertTrue(failureType?.contains("domain-events-missing-topic") == false)
         } finally {
             relay.close()
             brokenFactory.close()
@@ -245,6 +253,96 @@ class RelayOutboxEventsTest {
         } finally {
             releaseLock.countDown()
             holderThread.join(5_000)
+            relay.close()
+        }
+    }
+
+    @Test
+    fun `fast pathはoutbox行PKではなくpayload eventIdだけを取り、PUBLISHEDの再送はno-op`() {
+        val tenant = createTenant("fast家", "fast@example.com")
+        val record = insertPendingOutboxRecord(tenant)
+        val other = insertPendingOutboxRecord(tenant)
+        val eventId = DomainEventSerializer.extractEventId(record.payload)
+        assertTrue(eventId != record.id)
+        val relay = RelayOutboxEventsUseCaseImpl(databaseWithoutRLS, outboxRepository, emulatorFactory)
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                relay.execute(RelayOutboxEventsUseCase.Input(1, record.id, Instant.now().plusSeconds(45)))
+            }
+            val input = RelayOutboxEventsUseCase.Input(1, eventId, Instant.now().plusSeconds(45))
+            assertEquals(1, relay.execute(input).publishedCount)
+            assertEquals(OutboxStatus.PUBLISHED, findOutboxStatus(record.id))
+            assertEquals(OutboxStatus.PENDING, findOutboxStatus(other.id))
+            assertEquals(RelayOutboxEventsUseCase.Output(0, 0), relay.execute(input))
+            val ambiguous = insertPendingOutboxRecord(tenant, payload = record.payload)
+            assertThrows(IllegalStateException::class.java) { relay.execute(input) }
+            assertEquals(OutboxStatus.PENDING, findOutboxStatus(ambiguous.id))
+        } finally {
+            relay.close()
+        }
+    }
+
+    @Test
+    fun `fast pathとfallbackが別transactionで競合すると未処理はretry可能で他の行は回収できる`() {
+        val tenant = createTenant("競合家", "fast-lock@example.com")
+        val target = insertPendingOutboxRecord(tenant)
+        val other = insertPendingOutboxRecord(tenant)
+        val relay = RelayOutboxEventsUseCaseImpl(databaseWithoutRLS, outboxRepository, emulatorFactory)
+        val lockAcquired = CountDownLatch(1)
+        val releaseLock = CountDownLatch(1)
+        val holderFinished = CountDownLatch(1)
+        val holder = Thread {
+            PostgresTestDatabase.ownerDataSource.connection.use { connection ->
+                connection.autoCommit = false
+                try {
+                    DSL.using(connection, SQLDialect.POSTGRES).selectFrom(OUTBOX)
+                        .where(OUTBOX.ID.eq(target.id)).forUpdate().fetch()
+                    lockAcquired.countDown()
+                    check(releaseLock.await(30, TimeUnit.SECONDS))
+                } finally {
+                    connection.rollback()
+                    holderFinished.countDown()
+                }
+            }
+        }
+        holder.isDaemon = true
+        holder.start()
+        try {
+            assertTrue(lockAcquired.await(10, TimeUnit.SECONDS))
+            val eventId = DomainEventSerializer.extractEventId(target.payload)
+            val fast = RelayOutboxEventsUseCase.Input(1, eventId, Instant.now().plusSeconds(45))
+            assertThrows(IllegalStateException::class.java) { relay.execute(fast) }
+            assertEquals(1, relay.execute(RelayOutboxEventsUseCase.Input(4, deadline = Instant.now().plusSeconds(45))).publishedCount)
+            assertEquals(OutboxStatus.PENDING, findOutboxStatus(target.id))
+            assertEquals(OutboxStatus.PUBLISHED, findOutboxStatus(other.id))
+            releaseLock.countDown()
+            assertTrue(holderFinished.await(10, TimeUnit.SECONDS))
+            assertEquals(1, relay.execute(fast).publishedCount)
+            assertEquals(OutboxStatus.PUBLISHED, findOutboxStatus(target.id))
+        } finally {
+            releaseLock.countDown()
+            holder.join(5_000)
+            relay.close()
+        }
+    }
+
+    @Test
+    fun `期限に余裕がなければ失敗回数を増やさず保留しfallbackは最大4件ずつ回収`() {
+        val tenant = createTenant("期限家", "relay-deadline@example.com")
+        val records = List(5) { insertPendingOutboxRecord(tenant) }
+        val now = Instant.parse("2027-01-01T00:00:00Z")
+        val relay = RelayOutboxEventsUseCaseImpl(databaseWithoutRLS, outboxRepository, emulatorFactory,
+            Clock.fixed(now, ZoneOffset.UTC))
+        try {
+            assertEquals(RelayOutboxEventsUseCase.Output(0, 0, 4),
+                relay.execute(RelayOutboxEventsUseCase.Input(4, deadline = now.plusSeconds(11))))
+            assertTrue(records.all { findOutboxStatus(it.id) == OutboxStatus.PENDING && findOutboxRetryCount(it.id) == 0 })
+            assertEquals(4, relay.execute(RelayOutboxEventsUseCase.Input(4, deadline = now.plusSeconds(45))).publishedCount)
+            assertEquals(1, records.count { findOutboxStatus(it.id) == OutboxStatus.PENDING })
+            assertEquals(1, relay.execute(RelayOutboxEventsUseCase.Input(4, deadline = now.plusSeconds(45))).publishedCount)
+            assertEquals(RelayOutboxEventsUseCase.Output(0, 0),
+                relay.execute(RelayOutboxEventsUseCase.Input(4, deadline = now.plusSeconds(45))))
+        } finally {
             relay.close()
         }
     }

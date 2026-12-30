@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { Dashboard } from '../Dashboard'
 import type { ReactNode, MouseEventHandler } from 'react'
@@ -20,6 +20,7 @@ vi.mock('../../hooks', () => ({
   useDashboard: mockUseDashboard,
   useMembers: mockUseMembers,
   usePushSubscription: mockUsePushSubscription,
+  useScheduleLabels: () => ({}),
 }))
 
 vi.mock('../../contexts', () => ({
@@ -62,8 +63,11 @@ vi.mock('../../components/dashboard/TaskActionModal', () => ({
 }))
 
 vi.mock('../../components/push/NotificationPermissionModal', () => ({
-  NotificationPermissionModal: ({ isOpen }: { isOpen: boolean }) =>
-    isOpen ? <div data-testid="notification-modal" /> : null,
+  NotificationPermissionModal: ({ isOpen, onAllow, error }: { isOpen: boolean; onAllow: () => Promise<void>; error?: string | null }) =>
+    isOpen ? <div data-testid="notification-modal">
+      {error && <p>{error}</p>}
+      <button onClick={() => void onAllow()}>許可する</button>
+    </div> : null,
 }))
 
 const createPushSubscriptionState = (overrides: Record<string, unknown> = {}) => ({
@@ -149,6 +153,29 @@ describe('Dashboard Notification Permission Modal', () => {
     await waitFor(() => {
       expect(screen.getByTestId('notification-modal')).toBeInTheDocument()
     })
+  })
+
+  it('購読登録失敗（409）時はモーダルを保持しエラー表示する', async () => {
+    const subscribe = vi.fn().mockResolvedValue(false)
+    mockUsePushSubscription.mockReturnValue(createPushSubscriptionState({
+      hasCheckedPermissionAnswer: true, hasPermissionAnswer: false, subscribe,
+      error: 'この端末は別の家族のアカウントで通知登録されています',
+    }))
+    renderDashboard()
+    fireEvent.click(await screen.findByText('許可する'))
+    await waitFor(() => expect(subscribe).toHaveBeenCalledTimes(1))
+    expect(screen.getByTestId('notification-modal')).toBeInTheDocument()
+    expect(screen.getByText('この端末は別の家族のアカウントで通知登録されています')).toBeInTheDocument()
+  })
+
+  it('購読登録成功時にのみ通知許可モーダルを閉じる', async () => {
+    mockUsePushSubscription.mockReturnValue(createPushSubscriptionState({
+      hasCheckedPermissionAnswer: true, hasPermissionAnswer: false,
+      subscribe: vi.fn().mockResolvedValue(true),
+    }))
+    renderDashboard()
+    fireEvent.click(await screen.findByText('許可する'))
+    await waitFor(() => expect(screen.queryByTestId('notification-modal')).not.toBeInTheDocument())
   })
 
   it('DB確認済みで回答済みの場合はモーダルを表示しない', async () => {

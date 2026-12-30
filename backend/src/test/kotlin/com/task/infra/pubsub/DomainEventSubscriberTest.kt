@@ -1,8 +1,6 @@
 package com.task.infra.pubsub
 
 import com.google.cloud.pubsub.v1.AckReplyConsumer
-import com.google.protobuf.ByteString
-import com.google.pubsub.v1.PubsubMessage
 import com.task.domain.tenant.TenantId
 import com.task.infra.outbox.OutboxMessageAttributes
 import com.task.usecase.outbox.HandleTaskDefinitionDeletedUseCase
@@ -82,27 +80,13 @@ class DomainEventSubscriberTest {
         }
     }
 
-    private fun buildMessage(
-        eventId: UUID = UUID.randomUUID(),
-        eventType: String? = "TaskDefinitionDeleted",
-        tenantId: TenantId? = TenantId.generate(),
-        payload: String = "{}",
-    ): PubsubMessage {
-        val builder = PubsubMessage.newBuilder()
-            .setData(ByteString.copyFromUtf8(payload))
-            .putAttributes(OutboxMessageAttributes.EVENT_ID, eventId.toString())
-        eventType?.let { builder.putAttributes(OutboxMessageAttributes.EVENT_TYPE, it) }
-        tenantId?.let { builder.putAttributes(OutboxMessageAttributes.TENANT_ID, it.value.toString()) }
-        return builder.build()
-    }
-
     @Test
     fun `processorが成功を返せばackする`() {
         val processor = FakeOutboxEventProcessor(dummyHandler) { _, _, _, _ -> OutboxEventProcessor.Result.Processed }
         val subscriber = DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor)
         val consumer = FakeAckReplyConsumer()
 
-        subscriber.handleMessage(buildMessage(), consumer)
+        subscriber.handleMessage(fixturePubSubMessage(), consumer)
 
         assertTrue(consumer.acked)
         assertFalse(consumer.nacked)
@@ -117,7 +101,7 @@ class DomainEventSubscriberTest {
         val subscriber = DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor)
         val consumer = FakeAckReplyConsumer()
 
-        subscriber.handleMessage(buildMessage(), consumer)
+        subscriber.handleMessage(fixturePubSubMessage(), consumer)
 
         assertTrue(consumer.acked)
         assertFalse(consumer.nacked)
@@ -129,10 +113,10 @@ class DomainEventSubscriberTest {
         val processor = FakeOutboxEventProcessor(dummyHandler) { _, _, _, _ -> OutboxEventProcessor.Result.Processed }
         val subscriber = DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor)
         val invalidMessages = listOf(
-            buildMessage().toBuilder().removeAttributes(OutboxMessageAttributes.EVENT_ID).build(),
-            buildMessage().toBuilder().putAttributes(OutboxMessageAttributes.EVENT_ID, "not-a-uuid").build(),
-            buildMessage().toBuilder().putAttributes(OutboxMessageAttributes.TENANT_ID, "not-a-uuid").build(),
-            buildMessage(eventType = null),
+            fixturePubSubMessage().toBuilder().removeAttributes(OutboxMessageAttributes.EVENT_ID).build(),
+            fixturePubSubMessage().toBuilder().putAttributes(OutboxMessageAttributes.EVENT_ID, "not-a-uuid").build(),
+            fixturePubSubMessage().toBuilder().putAttributes(OutboxMessageAttributes.TENANT_ID, "not-a-uuid").build(),
+            fixturePubSubMessage(eventType = null),
         )
         invalidMessages.forEach { message ->
             val consumer = FakeAckReplyConsumer()
@@ -145,12 +129,57 @@ class DomainEventSubscriberTest {
     }
 
     @Test
+    fun `全属性とペイロードの整合を共通検証して不正メッセージはnackする`() {
+        val processor = FakeOutboxEventProcessor(dummyHandler) { _, _, _, _ -> OutboxEventProcessor.Result.Processed }
+        val subscriber = DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor)
+        val valid = fixturePubSubMessage()
+        val invalidMessages = listOf(
+            valid.toBuilder().removeAttributes(OutboxMessageAttributes.SCHEMA_VERSION).build(),
+            valid.toBuilder().putAttributes(OutboxMessageAttributes.SCHEMA_VERSION, "99").build(),
+            valid.toBuilder().removeAttributes(OutboxMessageAttributes.AGGREGATE_TYPE).build(),
+            valid.toBuilder().putAttributes(OutboxMessageAttributes.AGGREGATE_TYPE, "Member").build(),
+            valid.toBuilder().putAttributes(OutboxMessageAttributes.AGGREGATE_ID, UUID.randomUUID().toString()).build(),
+            valid.toBuilder().putAttributes(OutboxMessageAttributes.EVENT_ID, UUID.randomUUID().toString()).build(),
+            valid.toBuilder().putAttributes(OutboxMessageAttributes.OCCURRED_AT, "2025-04-01T12:00:00Z").build(),
+            valid.toBuilder().putAttributes(OutboxMessageAttributes.TENANT_ID, "1-1-1-1-1").build(),
+            valid.toBuilder().clearMessageId().build(),
+        )
+        invalidMessages.forEach { message ->
+            val consumer = FakeAckReplyConsumer()
+            subscriber.handleMessage(message, consumer)
+            assertTrue(consumer.nacked)
+            assertFalse(consumer.acked)
+        }
+        assertEquals(0, processor.callCount)
+    }
+
+    @Test
+    fun `業務eventIdとaggregateIdをメッセージIDと混同せずprocessorに渡す`() {
+        val eventId = UUID.randomUUID()
+        val aggregateId = UUID.randomUUID()
+        val tenantId = TenantId.generate()
+        val message = fixturePubSubMessage(eventId = eventId, aggregateId = aggregateId, tenantId = tenantId)
+        val processor = FakeOutboxEventProcessor(dummyHandler) { actualId, type, actualTenant, payload ->
+            assertEquals(eventId, actualId)
+            assertEquals("TaskDefinitionDeleted", type)
+            assertEquals(tenantId, actualTenant)
+            assertEquals(message.data.toStringUtf8(), payload)
+            OutboxEventProcessor.Result.Processed
+        }
+        val consumer = FakeAckReplyConsumer()
+        DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor).handleMessage(message, consumer)
+        assertTrue(consumer.acked)
+        assertFalse(consumer.nacked)
+        assertEquals(1, processor.callCount)
+    }
+
+    @Test
     fun `tenantId属性が無いとnackしprocessorは呼ばれない`() {
         val processor = FakeOutboxEventProcessor(dummyHandler) { _, _, _, _ -> OutboxEventProcessor.Result.Processed }
         val subscriber = DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor)
         val consumer = FakeAckReplyConsumer()
 
-        subscriber.handleMessage(buildMessage(tenantId = null), consumer)
+        subscriber.handleMessage(fixturePubSubMessage(tenantId = null), consumer)
 
         assertTrue(consumer.nacked)
         assertFalse(consumer.acked)
@@ -165,10 +194,11 @@ class DomainEventSubscriberTest {
         val subscriber = DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor)
         val consumer = FakeAckReplyConsumer()
 
-        subscriber.handleMessage(buildMessage(eventType = "SomeFutureEvent"), consumer)
+        subscriber.handleMessage(fixturePubSubMessage(eventType = "SomeFutureEvent"), consumer)
 
         assertTrue(consumer.nacked)
         assertFalse(consumer.acked)
+        assertEquals(0, processor.callCount)
     }
 
     @Test
@@ -183,7 +213,7 @@ class DomainEventSubscriberTest {
         }
         val subscriber = DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor)
         // Pub/Subの再配信を模して、同じメッセージをもう一度渡す
-        val message = buildMessage()
+        val message = fixturePubSubMessage()
 
         val firstConsumer = FakeAckReplyConsumer()
         subscriber.handleMessage(message, firstConsumer)

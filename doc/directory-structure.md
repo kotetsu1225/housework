@@ -315,14 +315,16 @@ scheduler/
 ├── DailyNotCompletedTaskNotificationScheduler.kt  # 未完了タスク通知
 ├── NotDailyTaskReminderScheduler.kt        # 非日次タスクリマインダー
 ├── NotDailyTomorrowTaskNotificationScheduler.kt   # 翌日タスク通知
-└── OutboxEventProcessorScheduler.kt        # outbox処理 (10秒間隔、pubsub.enabledでリレー/アプリ内処理を切替)
+├── OutboxEventProcessorScheduler.kt        # legacy outbox処理 (10秒間隔、pubsub.enabledで切替)
+├── ScheduledJobDispatcher.kt               # worker用 4種単発job、論理時刻/tenant別結果
+└── RelayJobDispatcher.kt                   # worker用 eventId fast path / 1分fallback
 ```
 
 通知・タスク生成のスケジューラは`TenantBatchRunner`でテナントごとにUseCaseを呼ぶ。
 
 ### マイグレーション (`db/migration/`)
 
-Flywayマイグレーションファイル（V1〜V24）。V25以降は別機能のために予約されている。
+Flywayマイグレーションファイル（V1〜V25）。V25は所有者承認済みの通知ledger（#121）、未適用shopping等の予約はV26以降。
 
 ```
 migration/
@@ -349,7 +351,8 @@ migration/
 ├── V21__apply_multi_tenant.sql               # ロール作成 + tenant_id列追加 + RLS（テナント分離）
 ├── V22__backfill_default_tenant.sql          # 既存データをdefault tenantへ移行
 ├── V23__add_tenant_id_constraints.sql        # tenant_idのNOT NULL化 + FK
-└── V24__tighten_non_rls_tables.sql           # outbox/completed_domain_events/tenantsへのRLS適用、tenants書き込み権限の剥奪
+├── V24__tighten_non_rls_tables.sql           # outbox/completed_domain_events/tenantsへのRLS適用、tenants書き込み権限の剥奪
+└── V25__create_scheduled_notification_deliveries.sql # tenant別通知のlease/配信状態、RLS
 ```
 
 ### その他

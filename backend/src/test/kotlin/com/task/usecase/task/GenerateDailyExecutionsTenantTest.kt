@@ -1,6 +1,9 @@
 package com.task.usecase.task
 
 import com.task.domain.AppTimeZone
+import com.task.domain.task.service.TaskGenerationService
+import com.task.domain.taskExecution.TaskExecution
+import org.jooq.DSLContext
 import com.task.domain.taskDefinition.RecurrencePattern
 import com.task.domain.taskDefinition.ScheduledTimeRange
 import com.task.domain.taskDefinition.TaskDefinition
@@ -24,12 +27,16 @@ import com.task.usecase.task.service.TaskGenerationServiceImpl
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * issue #57 の受け入れ条件を実DBで確かめる。
@@ -191,5 +198,35 @@ class GenerateDailyExecutionsTenantTest {
         useCase.execute(GenerateDailyExecutionsUseCase.Input(tenantId = tenantA, targetDate = today))
 
         assertEquals(1, executionCount(definitionA.id))
+    }
+
+    @Test
+    fun `同tenant同日を並列生成しても重複せず再試行は0件`() {
+        val tenant = createTenant("同時家", "concurrent-generation@example.com")
+        val definition = createDailyDefinition(tenant, "毎日")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val controlled = GenerateDailyExecutionsUseCaseImpl(database, object : TaskGenerationService {
+            override fun generateDailyTaskExecution(today: LocalDate, session: DSLContext): List<TaskExecution.NotStarted> {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                return taskGenerationService.generateDailyTaskExecution(today, session)
+            }
+        })
+        val executor = Executors.newSingleThreadExecutor()
+        val input = GenerateDailyExecutionsUseCase.Input(tenant, today)
+        try {
+            val first = executor.submit<GenerateDailyExecutionsUseCase.Output> { controlled.execute(input) }
+            assertTrue(entered.await(10, TimeUnit.SECONDS))
+            assertThrows(IllegalStateException::class.java) { useCase.execute(input) }
+            release.countDown()
+            assertEquals(1, first.get(10, TimeUnit.SECONDS).generatedCount)
+            assertEquals(0, useCase.execute(input).generatedCount)
+            assertEquals(1, executionCount(definition.id))
+        } finally {
+            release.countDown()
+            executor.shutdown()
+            check(executor.awaitTermination(20, TimeUnit.SECONDS))
+        }
     }
 }

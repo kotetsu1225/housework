@@ -1,0 +1,34 @@
+name: Hosting contract
+on:
+  pull_request:
+    paths: ['frontend/**', '.github/workflows/hosting-contract.yml', '.github/workflows/hosting-deploy.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: node --test scripts/hosting-contract.test.mjs
+      - name: Production bundle, same-origin guard
+        run: |
+          if VITE_API_URL=https://invalid.example node scripts/hosting-build.mjs; then
+            echo 'Wrong-origin build unexpectedly succeeded' >&2
+            exit 1
+          fi
+          node scripts/hosting-build.mjs
+      - name: Actual Hosting emulator (demo project; static paths only)
+        run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-housework --only hosting "node scripts/hosting-emulator-check.mjs"
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/hosting-browser.mjs

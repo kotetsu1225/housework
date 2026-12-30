@@ -235,6 +235,60 @@ class NotificationBatchesTenantTest {
         assertEquals(mapOf(familyA.memberId to "・A家の粗大ごみ", familyB.memberId to "・B家の通院"), fakeWebPush.bodiesByMember())
     }
 
+    @Test
+    fun `workerの同日再試行では成功した端末を再送せず、失敗した別端末だけ回復する`() {
+        val family = createFamily("複数端末家", "太郎", "multi-device@example.com")
+        createDailyTaskForToday(family, "洗濯")
+        val another = PushSubscription(
+            id = UUID.randomUUID(), tenantId = family.tenantId, memberId = family.memberId,
+            endpoint = "https://push.example.com/another", p256dhKey = "p256dh", authKey = "auth",
+            expirationTime = null, userAgent = null, isActive = true,
+        )
+        PostgresTestDatabase.inTenantTransaction(family.tenantId) { pushRepository.save(another, it) }
+        fakeWebPush.throwForSubscription += another.id
+        val input = SendDailyNotCompletedTaskNotificationsUseCase.Input(family.tenantId, today, Instant.now().plusSeconds(120))
+        assertTrue(dailyUseCase.execute(input) is SendDailyNotCompletedTaskNotificationsUseCase.ExecutionResult.Failed)
+        assertEquals(listOf(family.subscriptionId), fakeWebPush.sent.map { it.pushSubscription.id })
+        fakeWebPush.throwForSubscription.clear()
+        assertEquals(SendDailyNotCompletedTaskNotificationsUseCase.ExecutionResult.Success, dailyUseCase.execute(input))
+        assertEquals(listOf(family.subscriptionId, another.id), fakeWebPush.sent.map { it.pushSubscription.id })
+        assertEquals(SendDailyNotCompletedTaskNotificationsUseCase.ExecutionResult.Success, dailyUseCase.execute(input))
+        assertEquals(2, fakeWebPush.sent.size)
+    }
+
+    @Test
+    fun `55分と65分の境界と日跨ぎを維持し次の窓では既通知の実行を除外する`() {
+        val family = createFamily("窓家", "太郎", "window@example.com")
+        val logical = today.plusDays(1).atTime(23, 0).atZone(AppTimeZone.ZONE).toInstant() // JST 23:00
+        for (minutes in listOf(54L, 55L, 65L, 66L)) {
+            val start = logical.plusSeconds(minutes * 60)
+            val definition = createDefinition(family, "task-$minutes",
+                TaskSchedule.OneTime(start.atZone(AppTimeZone.ZONE).toLocalDate()), start)
+            createExecution(family, definition, start)
+        }
+        val deadline = Instant.now().plusSeconds(120)
+        assertEquals(SendNotDailyTaskRemindersUseCase.ExecutionResult.Success,
+            reminderUseCase.execute(SendNotDailyTaskRemindersUseCase.Input(family.tenantId, logical, deadline)))
+        assertEquals(1, fakeWebPush.sent.size)
+        assertEquals(setOf("・task-55", "・task-65"), fakeWebPush.sent.single().body.lines().toSet())
+        assertEquals(SendNotDailyTaskRemindersUseCase.ExecutionResult.Success,
+            reminderUseCase.execute(SendNotDailyTaskRemindersUseCase.Input(family.tenantId, logical.plusSeconds(300), deadline)))
+        assertEquals(2, fakeWebPush.sent.size)
+        assertEquals("・task-66", fakeWebPush.sent.last().body)
+    }
+
+    @Test
+    fun `workerの期限切れ購読は端末だけ無効化され再試行されない`() {
+        val family = createFamily("期限切れ家", "太郎", "expired-worker@example.com")
+        createDailyTaskForToday(family, "洗濯")
+        fakeWebPush.expiredFor += family.memberId
+        val input = SendDailyNotCompletedTaskNotificationsUseCase.Input(family.tenantId, today, Instant.now().plusSeconds(120))
+        assertEquals(SendDailyNotCompletedTaskNotificationsUseCase.ExecutionResult.Success, dailyUseCase.execute(input))
+        assertEquals(false, isActive(family.subscriptionId))
+        assertEquals(SendDailyNotCompletedTaskNotificationsUseCase.ExecutionResult.Success, dailyUseCase.execute(input))
+        assertEquals(1, fakeWebPush.sent.size)
+    }
+
     /**
      * 送信内容を記録する WebPushSender。送信のたびに、購読のテナントで短いトランザクションを開く
      * (アプリ用プールは 1 本なので、呼び出し側がトランザクションを開いたまま送信していると接続が取れずに失敗する)。
@@ -242,10 +296,11 @@ class NotificationBatchesTenantTest {
     private class FakeWebPushSender(private val database: Database) : WebPushSender {
         val sent = CopyOnWriteArrayList<WebPushSender.SendWebPushInput>()
         val throwFor = mutableSetOf<MemberId>()
+        val throwForSubscription = mutableSetOf<UUID>()
         val expiredFor = mutableSetOf<MemberId>()
 
         fun reset() {
-            sent.clear(); throwFor.clear(); expiredFor.clear()
+            sent.clear(); throwFor.clear(); expiredFor.clear(); throwForSubscription.clear()
         }
 
         fun bodiesByMember(): Map<MemberId, String> = sent.associate { it.pushSubscription.memberId to it.body }
@@ -253,7 +308,7 @@ class NotificationBatchesTenantTest {
         override fun sendWebPushToMember(input: WebPushSender.SendWebPushInput): WebPushSender.SendResult {
             database.withTransaction(input.pushSubscription.tenantId) { it.selectOne().fetch() }
             val memberId = input.pushSubscription.memberId
-            if (memberId in throwFor) throw IllegalStateException("送信先がタイムアウトしました(テスト)")
+            if (memberId in throwFor || input.pushSubscription.id in throwForSubscription) throw IllegalStateException("送信先がタイムアウトしました(テスト)")
             sent.add(input)
             return if (memberId in expiredFor) WebPushSender.SendResult.SubscriptionExpired else WebPushSender.SendResult.Success
         }

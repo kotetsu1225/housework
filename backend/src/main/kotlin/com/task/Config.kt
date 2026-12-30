@@ -9,6 +9,9 @@ import com.task.domain.member.MemberRepository
 import com.task.domain.taskDefinition.TaskDefinitionRepository
 import com.task.domain.tenant.TenantRepository
 import com.task.infra.database.Database
+import com.task.infra.cloudtasks.OutboxWakeupEnqueuer
+import com.task.infra.cloudtasks.CloudTasksOutboxWakeupEnqueuer
+import com.task.infra.cloudtasks.NoopOutboxWakeupEnqueuer
 import com.task.infra.database.DatabaseWithoutRLS
 import com.task.infra.event.InMemoryDomainEventDispatcher
 import com.task.infra.member.MemberRepositoryImpl
@@ -55,7 +58,11 @@ import com.task.usecase.auth.LoginUseCase
 import com.task.usecase.auth.LoginUseCaseImpl
 import com.task.usecase.auth.RegisterFamilyUseCase
 import com.task.usecase.auth.RegisterFamilyUseCaseImpl
+import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
+import com.task.infra.config.RuntimeMode
+import com.task.infra.config.RuntimeSettings
+import com.task.infra.config.WorkerRole
 import com.task.domain.mail.MailSender
 import com.task.infra.mail.LoggingMailSender
 import com.task.infra.mail.SendGridConfig
@@ -84,10 +91,40 @@ import com.task.usecase.memberMeta.SaveMemberMetaUseCase
 import com.task.usecase.memberMeta.SaveMemberMetaUseCaseImpl
 import com.task.infra.pubsub.PubSubConfig
 
-class AppModule : AbstractModule() {
+class AppModule(
+    private val runtime: RuntimeSettings = RuntimeSettings.legacyForTests(),
+    private val appConfig: Config = ConfigFactory.load(),
+) : AbstractModule() {
     override fun configure() {
         bind(Database::class.java).asEagerSingleton()
         bind(DatabaseWithoutRLS::class.java).asEagerSingleton()
+
+        // Only the relay/event roles get their delivery dependencies. They never require JWT
+        // or notification credentials and cannot accidentally start a subscriber.
+        bind(PubSubConfig::class.java).toInstance(PubSubConfig.fromConfig(appConfig))
+        if (runtime.workerRole == WorkerRole.RELAY) {
+            bind(OutboxRepository::class.java).to(OutboxRepositoryImpl::class.java)
+            bind(RelayOutboxEventsUseCase::class.java).to(RelayOutboxEventsUseCaseImpl::class.java)
+            return
+        }
+        if (runtime.workerRole == WorkerRole.EVENTS) {
+            bind(OutboxRepository::class.java).to(OutboxRepositoryImpl::class.java)
+            bind(CompletedDomainEventRepository::class.java).to(CompletedDomainEventRepositoryImpl::class.java)
+            bind(HandleTaskDefinitionDeletedUseCase::class.java).to(HandleTaskDefinitionDeletedUseCaseImpl::class.java)
+            return
+        }
+
+        // API configuration creates only a lazy enqueuer, not an external client. Worker/legacy gets no-op.
+        val wakeup = if (runtime.mode == RuntimeMode.API) {
+            val settings = mapOf(
+                "OUTBOX_TASK_QUEUE" to "outbox.wakeup.queue",
+                "OUTBOX_RELAY_URI" to "outbox.wakeup.relayUri",
+                "OUTBOX_TASK_INVOKER_EMAIL" to "outbox.wakeup.invokerEmail",
+            ).mapNotNull { (env, key) -> appConfig.takeIf { it.hasPath(key) }?.getString(key)?.let { env to it } }
+                .toMap() + ("APP_RUNTIME_MODE" to "api")
+            CloudTasksOutboxWakeupEnqueuer(checkNotNull(CloudTasksOutboxWakeupEnqueuer.Config.fromEnvironment(settings)))
+        } else NoopOutboxWakeupEnqueuer
+        bind(OutboxWakeupEnqueuer::class.java).toInstance(wakeup)
 
         bind(MemberRepository::class.java).to(MemberRepositoryImpl::class.java)
         bind(TaskDefinitionRepository::class.java).to(TaskDefinitionRepositoryImpl::class.java)
@@ -110,8 +147,10 @@ class AppModule : AbstractModule() {
 
         bind(OutboxRepository::class.java).to(OutboxRepositoryImpl::class.java)
         bind(CompletedDomainEventRepository::class.java).to(CompletedDomainEventRepositoryImpl::class.java)
-        bind(ProcessOutboxEventsUseCase::class.java).to(ProcessOutboxEventsUseCaseImpl::class.java)
-        bind(RelayOutboxEventsUseCase::class.java).to(RelayOutboxEventsUseCaseImpl::class.java)
+        if (runtime.startsLegacyLoops) {
+            bind(ProcessOutboxEventsUseCase::class.java).to(ProcessOutboxEventsUseCaseImpl::class.java)
+            bind(RelayOutboxEventsUseCase::class.java).to(RelayOutboxEventsUseCaseImpl::class.java)
+        }
         // イベント処理本体(issue #61)。OutboxEventProcessor / DomainEventSubscriberは
         // コンストラクタが@Injectされた具象クラスなのでJITバインディングに任せる
         // (PubSubClientFactoryと同じ扱い)。
@@ -122,7 +161,6 @@ class AppModule : AbstractModule() {
         bind(RegisterPushSubscriptionUseCase::class.java).to(RegisterPushSubscriptionUseCaseImpl::class.java)
         bind(SaveMemberMetaUseCase::class.java).to(SaveMemberMetaUseCaseImpl::class.java)
 
-        val appConfig = ConfigFactory.load()
         val mailProvider = appConfig.getString("mail.provider")
 
         when (mailProvider) {
@@ -167,8 +205,10 @@ class AppModule : AbstractModule() {
         bind(VapidConfig::class.java).toInstance(vapidConfig)
         bind(WebPushSender::class.java).to(WebPushSenderImpl::class.java)
 
-        bind(LoginUseCase::class.java).to(LoginUseCaseImpl::class.java)
-        bind(RegisterFamilyUseCase::class.java).to(RegisterFamilyUseCaseImpl::class.java)
+        if (runtime.servesApi) {
+            bind(LoginUseCase::class.java).to(LoginUseCaseImpl::class.java)
+            bind(RegisterFamilyUseCase::class.java).to(RegisterFamilyUseCaseImpl::class.java)
+        }
 
         bind(DashboardQueryService::class.java).to(DashboardQueryServiceImpl::class.java)
         bind(MemberStatsQueryService::class.java).to(MemberStatsQueryServiceImpl::class.java)
@@ -185,21 +225,16 @@ class AppModule : AbstractModule() {
         handlerBinder.addBinding().to(FamilyTaskStartedPushNotificationHandler::class.java)
         handlerBinder.addBinding().to(FamilyTaskCompletedPushNotificationHandler::class.java)
 
-        val jwtConfig = JwtConfig(
-            secret = appConfig.getString("jwt.secret"),
-            issuer =  appConfig.getString("jwt.issuer"),
-            audience =  appConfig.getString("jwt.audience"),
-            realm =  appConfig.getString("jwt.realm"),
-            expiresInMs =  appConfig.getLong("jwt.expiresInMs")
-        )
-
-        bind(JwtConfig::class.java).toInstance(jwtConfig)
-
-        bind(JwtService::class.java).toInstance(JwtService(jwtConfig))
-
-        // Pub/Subクライアント基盤の設定（issue #71）。PubSubClientFactory自体は
-        // コンストラクタが@Injectされた具象クラスなのでJITバインディングに任せる。
-        val pubSubConfig = PubSubConfig.fromConfig(appConfig)
-        bind(PubSubConfig::class.java).toInstance(pubSubConfig)
+        if (runtime.servesApi) {
+            val jwtConfig = JwtConfig(
+                secret = appConfig.getString("jwt.secret"),
+                issuer = appConfig.getString("jwt.issuer"),
+                audience = appConfig.getString("jwt.audience"),
+                realm = appConfig.getString("jwt.realm"),
+                expiresInMs = appConfig.getLong("jwt.expiresInMs")
+            )
+            bind(JwtConfig::class.java).toInstance(jwtConfig)
+            bind(JwtService::class.java).toInstance(JwtService(jwtConfig))
+        }
     }
 }

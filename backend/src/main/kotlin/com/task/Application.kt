@@ -27,6 +27,8 @@ import com.task.presentation.health
 import com.task.presentation.pushSubscriptions
 import com.task.presentation.configureWorkerRoutes
 import com.task.presentation.WorkerHandler
+import com.task.presentation.WorkerEndpoint
+import com.task.presentation.handlePubSubPush
 import com.task.presentation.unavailableWorkerHandler
 import com.task.scheduler.DailyTaskGenerationScheduler
 import com.task.scheduler.DailyNotCompletedTaskNotificationScheduler
@@ -38,6 +40,7 @@ import com.task.usecase.task.SendDailyNotCompletedTaskNotificationsUseCase
 import com.task.usecase.task.SendNotDailyTomorrowTaskNotificationsUseCase
 import com.task.usecase.task.SendNotDailyTaskRemindersUseCase
 import com.task.usecase.outbox.ProcessOutboxEventsUseCase
+import com.task.usecase.outbox.OutboxEventProcessor
 import com.task.usecase.batch.TenantBatchRunner
 import com.task.usecase.outbox.RelayOutboxEventsUseCase
 import com.task.usecase.outbox.RelayOutboxEventsUseCaseImpl
@@ -148,6 +151,17 @@ private fun productionComponents(runtime: RuntimeSettings, config: Config) = Htt
     jwtConfig = { attributes[guiceInjectorKey].getInstance(JwtConfig::class.java) },
     startLegacy = { cleanup -> startLegacyBackgroundJobs(cleanup) },
     prepareRelayShutdown = { cleanup -> registerPrivateRelayCleanup(cleanup) },
+    workerHandler = { endpoint, call ->
+        when (endpoint) {
+            WorkerEndpoint.PUBSUB_EVENTS -> {
+                val injector = call.application.attributes[guiceInjectorKey]
+                handlePubSubPush(call, injector.getInstance(OutboxEventProcessor::class.java))
+            }
+            // #121 wires the scheduler/relay cases separately. A placeholder
+            // must never indicate a successful execution.
+            else -> unavailableWorkerHandler(endpoint, call)
+        }
+    },
 )
 
 internal fun Application.startHttpRuntime(runtime: RuntimeSettings, components: HttpRuntimeComponents) {

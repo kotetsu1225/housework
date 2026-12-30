@@ -38,14 +38,18 @@ domain cancellation, Vercel deletion or real deployment is authorized by this PR
    decision for separately audited manual CLI with short-lived auth. Configure environment
    vars FIREBASE_PROJECT_ID, STAGING_PROJECT_ID, PRODUCTION_PROJECT_ID (distinct),
    VAPID_PUBLIC_KEY, GCP_WIF_PROVIDER, GCP_HOSTING_DEPLOY_SA, APPROVED_RELEASE_SHA
-   (exact commit SHA from reviewed release; unset until authorization). No service account
+   (exact commit SHA from reviewed release; unset until authorization). Repository public vars
+   STAGING_VAPID_PUBLIC_KEY and PRODUCTION_VAPID_PUBLIC_KEY supply the corresponding public keys
+   to the unprivileged build job. The environment value must match the built artifact hash. No service account
    JSON key, FIREBASE_TOKEN, DB credentials or VAPID private key in repo or GitHub.
 4. Restrict WIF provider to exact repository ID/owner, environment subject and expected ref;
    distinct minimal deploy principals per project, Firebase Hosting admin and project/resource
    read permissions required by CLI only (inspect denied permissions and review before granting).
    Do not grant Editor/Owner, Cloud Run Admin, IAM admin, or deploy workers. Confirm WIF
-   impersonation only for that environment. The workflow authenticates after build; ephemeral
-   ADC file is created by Google auth action, not committed or artifacted.
+   impersonation only for that environment. Unprivileged verify job uploads the exact static bundle/config
+   and SHA/key hash (retention 1 day). The id-token privileged job runs no npm install or build scripts,
+   verifies the artifact and pinned official standalone CLI SHA-256 before WIF auth; ephemeral ADC
+   file is created by Google auth action, not committed or artifacted.
 5. Before setting APPROVED_RELEASE_SHA, confirm exact SHA all CI/unit/build/lint, UI audit,
    real E2E, runtime security and #124 evidence green. Owner must approve workflow run and
    environment. Staging workflow creates a 1-day preview channel in the **staging project**;

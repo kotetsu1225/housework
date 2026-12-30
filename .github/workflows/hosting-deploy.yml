@@ -23,8 +23,15 @@ jobs:
     defaults:
       run:
         working-directory: frontend
+    env:
+      DESTINATION: ${{ inputs.destination }}
+      # Repository variables are nonsecret public keys, selected explicitly per environment.
+      STAGING_VAPID_PUBLIC_KEY: ${{ vars.STAGING_VAPID_PUBLIC_KEY }}
+      PRODUCTION_VAPID_PUBLIC_KEY: ${{ vars.PRODUCTION_VAPID_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -34,9 +41,31 @@ jobs:
       - run: npm run lint
       - run: npm run test -- --run
       - run: node --test scripts/hosting-contract.test.mjs
-      - run: node scripts/hosting-build.mjs
+      - name: Build exact artifact with public VAPID key (no cloud credentials)
+        run: |
+          set -eu
+          case "$DESTINATION" in
+            staging) export VITE_VAPID_PUBLIC_KEY="$STAGING_VAPID_PUBLIC_KEY" ;;
+            production) export VITE_VAPID_PUBLIC_KEY="$PRODUCTION_VAPID_PUBLIC_KEY" ;;
+            *) exit 1 ;;
+          esac
+          test -n "$VITE_VAPID_PUBLIC_KEY"
+          node scripts/hosting-build.mjs
+          printf '%s' "$VITE_VAPID_PUBLIC_KEY" | sha256sum | cut -d' ' -f1 > /tmp/hosting-vapid.sha256
       - run: npx playwright install --with-deps chromium
       - run: node scripts/hosting-browser.mjs
+      - name: Package only the tested static bundle and configuration
+        run: |
+          mkdir -p "$RUNNER_TEMP/hosting-release"
+          cp -R dist firebase.json "$RUNNER_TEMP/hosting-release/"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/hosting-release/release.sha"
+          cp /tmp/hosting-vapid.sha256 "$RUNNER_TEMP/hosting-release/vapid.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosting-release-${{ github.sha }}
+          path: ${{ runner.temp }}/hosting-release/
+          retention-days: 1
+          if-no-files-found: error
   deploy:
     needs: verify
     runs-on: ubuntu-latest
@@ -47,37 +76,45 @@ jobs:
       id-token: write
     env:
       FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
-      # This key is public; the private key is backend Secret Manager only.
-      VITE_VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
+      # Compare build with an independently approved environment value.
+      VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
       STAGING_PROJECT_ID: ${{ vars.STAGING_PROJECT_ID }}
       PRODUCTION_PROJECT_ID: ${{ vars.PRODUCTION_PROJECT_ID }}
       APPROVED_RELEASE_SHA: ${{ vars.APPROVED_RELEASE_SHA }}
       DESTINATION: ${{ inputs.destination }}
-    defaults:
-      run:
-        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
         with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Refuse missing, overlapping or incorrect environment
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: hosting-release-${{ github.sha }}
+          path: hosting-release
+      - name: Refuse missing, overlapping or incorrect environment or artifact
         run: |
           set -eu
           test "$APPROVED_RELEASE_SHA" = "$GITHUB_SHA"
+          test "$(cat hosting-release/release.sha)" = "$GITHUB_SHA"
           test -n "$STAGING_PROJECT_ID"
           test -n "$PRODUCTION_PROJECT_ID"
           test "$STAGING_PROJECT_ID" != "$PRODUCTION_PROJECT_ID"
-          test -n "$VITE_VAPID_PUBLIC_KEY"
+          test -n "$VAPID_PUBLIC_KEY"
+          test "$(printf '%s' "$VAPID_PUBLIC_KEY" | sha256sum | cut -d' ' -f1)" = "$(cat hosting-release/vapid.sha256)"
           case "$DESTINATION" in
             staging) test "$FIREBASE_PROJECT_ID" = "$STAGING_PROJECT_ID" ;;
             production) test "$FIREBASE_PROJECT_ID" = "$PRODUCTION_PROJECT_ID" ;;
             *) exit 1 ;;
           esac
-      - run: npm ci
-      - run: node scripts/hosting-build.mjs
+          test -f hosting-release/dist/index.html
+          cmp frontend/firebase.json hosting-release/firebase.json
+      - name: Download official pinned Firebase CLI before cloud auth
+        # No npm dependencies, package installation, build scripts or repository code runs
+        # in the id-token job. SHA-256 from the official v16.0.1 GitHub release asset.
+        run: |
+          curl -fsSL --retry 3 'https://github.com/firebase/firebase-tools/releases/download/v16.0.1/firebase-tools-linux' -o "$RUNNER_TEMP/firebase"
+          printf '%s  %s\n' '78207532fd321d63dece43cb0a226fb21bb507af6981f4d26b58eb1577e0d4cf' "$RUNNER_TEMP/firebase" | sha256sum -c -
+          chmod 700 "$RUNNER_TEMP/firebase"
+          test "$("$RUNNER_TEMP/firebase" --version)" = '16.0.1'
       - name: Authenticate to the approved project with short-lived ADC
         uses: google-github-actions/auth@v3
         with:
@@ -85,11 +122,12 @@ jobs:
           service_account: ${{ vars.GCP_HOSTING_DEPLOY_SA }}
           project_id: ${{ vars.FIREBASE_PROJECT_ID }}
           create_credentials_file: true
-      - name: Deploy Hosting only (preview never targets production)
+      - name: Deploy only the exact tested Hosting artifact
+        working-directory: hosting-release
         run: |
           set -eu
           if [ "$DESTINATION" = staging ]; then
-            npx --yes firebase-tools@16.0.1 hosting:channel:deploy "release-${GITHUB_SHA:0:12}" --expires 1d --project "$FIREBASE_PROJECT_ID" --non-interactive
+            "$RUNNER_TEMP/firebase" hosting:channel:deploy "release-${GITHUB_SHA:0:12}" --expires 1d --project "$FIREBASE_PROJECT_ID" --non-interactive
           else
-            npx --yes firebase-tools@16.0.1 deploy --only hosting --project "$FIREBASE_PROJECT_ID" --non-interactive
+            "$RUNNER_TEMP/firebase" deploy --only hosting --project "$FIREBASE_PROJECT_ID" --non-interactive
           fi

@@ -15,6 +15,41 @@ mock_provider "google" {
   }
 }
 
+# Resource IDs are computed-only in the Google provider. Supply realistic IDs in
+# the planning phase (explicit targets) so the contract can check relationships.
+# These synthetic values never touch GCP.
+override_resource {
+  target          = google_pubsub_topic.domain_events
+  override_during = plan
+  values = {
+    id = "projects/housework-synthetic-test/topics/domain-events"
+  }
+}
+
+override_resource {
+  target          = google_pubsub_topic.domain_events_dead_letter
+  override_during = plan
+  values = {
+    id = "projects/housework-synthetic-test/topics/domain-events-dead-letter"
+  }
+}
+
+override_resource {
+  target          = google_service_account.housework_backend
+  override_during = plan
+  values = {
+    email = "housework-backend@housework-synthetic-test.iam.gserviceaccount.com"
+  }
+}
+
+override_data {
+  target          = data.google_project.this
+  override_during = plan
+  values = {
+    number = "123456789012"
+  }
+}
+
 variables {
   project_id      = "housework-synthetic-test"
   billing_account = "000000-000000-000000"

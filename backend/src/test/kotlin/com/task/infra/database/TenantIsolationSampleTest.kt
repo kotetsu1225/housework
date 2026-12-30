@@ -8,6 +8,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
@@ -20,6 +21,7 @@ import java.util.UUID
  *
  * 実行にはDockerが必要。
  */
+@Tag("integration")
 class TenantIsolationSampleTest {
 
     @AfterEach

@@ -16,11 +16,13 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.util.Date
 import java.util.UUID
 
 /** メンバー API のテナント分離(#66)。A の家族のトークンで B の家族のメンバーに触れないことを確認する */
+@Tag("integration")
 class MemberApiIsolationTest {
 
     @AfterEach

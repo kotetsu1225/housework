@@ -21,6 +21,7 @@ import com.task.support.TestFixtures
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /**
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.Test
  * - 同じ email で2回 register すると2回目は EmailAlreadyUsedException になる(409相当)
  * - 途中で失敗したら tenants だけ残らない(1トランザクションでロールバックされる)
  */
+@Tag("integration")
 class RegisterFamilyUseCaseTest {
 
     private val databaseWithoutRLS = DatabaseWithoutRLS(PostgresTestDatabase.ownerDataSource)

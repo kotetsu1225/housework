@@ -10,9 +10,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /** ダッシュボード・完了タスク一覧 API のテナント分離(#66) */
+@Tag("integration")
 class DashboardAndCompletedTasksApiIsolationTest {
 
     @AfterEach

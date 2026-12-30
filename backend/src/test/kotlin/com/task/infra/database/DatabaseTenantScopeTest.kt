@@ -9,6 +9,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
@@ -18,6 +19,7 @@ import java.util.UUID
  * - 同じプール接続を続けて別テナントで使っても、前のテナントの設定が残らない
  * - 互換パスと `DatabaseWithoutRLS` はオーナー接続(RLS バイパス)
  */
+@Tag("integration")
 class DatabaseTenantScopeTest {
 
     private val database = Database(PostgresTestDatabase.appDataSource)

@@ -44,6 +44,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
@@ -62,6 +63,7 @@ import java.util.UUID
  *       memberRepository.findAll(session) を「家族全員」の意味で使っており、tenant スコープの session を渡すことで
  *       初めて自テナントだけに絞られる)
  */
+@Tag("integration")
 class TaskExecutionUseCasesTenantTest {
 
     private val database = Database(PostgresTestDatabase.appDataSource)

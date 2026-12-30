@@ -28,8 +28,9 @@ umask 077
 : "${EXPECTED_DATABASE:?管理画面で確認した対象DB名を設定してください}"
 : "${PGSERVICE:?承認済みの既存接続サービス名を設定してください}"
 report="$(mktemp "$HOME/housework-inventory.XXXXXX")"
-if PGCONNECT_TIMEOUT=5 PGOPTIONS='-c default_transaction_read_only=on' \
-   PGSSLMODE=verify-full psql -X -w -v ON_ERROR_STOP=1 \
+if PGOPTIONS='-c default_transaction_read_only=on' \
+   psql -X -w -v ON_ERROR_STOP=1 \
+   --dbname="service=$PGSERVICE sslmode=verify-full connect_timeout=5" \
    -v "expected_db=$EXPECTED_DATABASE" \
    -f backend/db/manual/inventory_v19.sql >"$report" 2>&1; then
   if grep -qx INVENTORY_COMPLETE "$report"; then

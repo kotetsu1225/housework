@@ -1,212 +1,193 @@
 package com.task.infra.database
 
+import com.task.infra.config.RuntimeMode
+import com.task.infra.config.RuntimeSettings
 import com.typesafe.config.Config
-import com.typesafe.config.ConfigFactory
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import org.flywaydb.core.Flyway
+import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.nio.file.Path
 
 /**
- * データベース接続プールの設定クラス
- *
- * 【このクラスの役割】
- * application.confから設定を読み込み、HikariCPの接続プールを作成する
- *
- * 【HikariCPとは？】
- * - 高速な接続プールライブラリ
- * - DB接続を事前に作成しておき、使い回すことでパフォーマンスを向上
- * - 接続の作成/破棄のオーバーヘッドを削減
- *
- * 【なぜobject（シングルトン）なのか？】
- * - 接続プールはアプリケーション全体で1つだけあればよい
- * - 複数作ると接続数が無駄に増えてDBに負荷がかかる
- *
- * 【2本のプールがある理由】
- * - dataSource: オーナー（housework）接続。RLSをバイパスする。Flywayもこちらで実行する
- * - appDataSource: 非オーナー（housework_app）接続。RLSが自動適用される
+ * Production singleton for the two connections used by Database and DatabaseWithoutRLS.
+ * Access before successful startup is an error, not an implicit migration (#120).
  */
 object DatabaseConfig {
-    /**
-     * HikariCPのデータソース（オーナー接続プール）
-     *
-     * 【lazyとは？】
-     * 最初にアクセスされた時に初期化される
-     * → アプリ起動時ではなく、実際にDBを使う時に接続プールが作られる
-     * （ただしApplication.ktからinitialize()で起動時に強制評価している）
-     */
-    private val dataSourceDelegate: Lazy<HikariDataSource> = lazy {
-        // application.confを読み込む
-        val config = ConfigFactory.load()
-        val dbConfig = config.getConfig("database")
-        runMigrations(dbConfig)
+    @Volatile
+    private var runtime: DatabaseRuntime? = null
 
-        // HikariCPの設定を作成
-        val hikariConfig = HikariConfig().apply {
-            // 【必須設定】
-            driverClassName = dbConfig.getString("driverClassName")  // PostgreSQLドライバ
-            jdbcUrl = dbConfig.getString("jdbcUrl")                  // 接続先URL
-            username = dbConfig.getString("username")                // ユーザー名
-            password = dbConfig.getString("password")                // パスワード
+    val dataSource: HikariDataSource get() = checkNotNull(runtime) { "Database is not initialized" }.ownerDataSource
+    val appDataSource: HikariDataSource get() = checkNotNull(runtime) { "Database is not initialized" }.appDataSource
 
-            // 【プール設定】
-            maximumPoolSize = dbConfig.getInt("maximumPoolSize")     // 最大接続数（デフォルト10）
-
-            // 【推奨設定】
-            // 接続がプールに戻される前に、接続が有効かテストする
-            connectionTestQuery = "SELECT 1"
-
-            // プール名（デバッグ時に役立つ）
-            poolName = "HouseworkHikariPool"
-
-            // 接続が使われていない時のタイムアウト（ミリ秒）
-            // 10分間使われなかった接続は閉じられる
-            idleTimeout = 600000
-
-            // 接続の最大寿命（ミリ秒）
-            // 30分経過した接続は新しい接続に置き換えられる
-            maxLifetime = 1800000
-
-            // 接続取得のタイムアウト（ミリ秒）
-            // 30秒以内に接続が取得できなければエラー
-            connectionTimeout = 30000
-        }
-
-        // 設定を元にHikariDataSourceを作成
-        HikariDataSource(hikariConfig)
+    @Synchronized
+    fun initialize(settings: RuntimeSettings, config: Config) {
+        check(runtime == null) { "Database is already initialized" }
+        val candidate = DatabaseRuntime(settings, config.getConfig("database"))
+        candidate.start()
+        runtime = candidate
     }
-    val dataSource: HikariDataSource by dataSourceDelegate
 
-    /**
-     * HikariCPのデータソース（housework_app接続プール。RLSが適用される）
-     *
-     * 【なぜdataSourceに先に触れるのか？】
-     * Flywayのマイグレーション（housework_appロールの作成を含む）はdataSourceのlazy初期化
-     * の中で実行される。appDataSourceがhousework_appロールで接続できるよう、
-     * ここで先にdataSourceを評価してFlywayを完了させておく。
-     */
-    private val appDataSourceDelegate: Lazy<HikariDataSource> = lazy {
-        check(!dataSource.isClosed) { "オーナー側dataSourceの初期化(Flyway)が完了していません" }
+    /** Cloud Run migration Job: no Hikari pools and no HTTP listener. */
+    fun migrateOnly(settings: RuntimeSettings, config: Config) {
+        check(settings.mode == RuntimeMode.MIGRATE) { "Only migrate mode can run the dedicated migration" }
+        DatabaseRuntime(settings, config.getConfig("database")).migrateOnly()
+    }
 
-        val config = ConfigFactory.load()
-        val dbConfig = config.getConfig("database")
-        val appConfig = dbConfig.getConfig("app")
+    @Synchronized
+    fun close() {
+        val previous = runtime ?: return
+        runtime = null
+        previous.close()
+    }
+}
 
-        val hikariConfig = HikariConfig().apply {
+/**
+ * Explicit DB lifecycle with testable schema and pool factories.
+ * - Legacy keeps the original migrate-on-start behavior.
+ * - API/worker validates the complete expected schema before either pool starts.
+ * - Migrate executes only Flyway and validates the result, without any pool allocation.
+ */
+internal class DatabaseRuntime(
+    private val settings: RuntimeSettings,
+    private val dbConfig: Config,
+    private val migrationLocation: String = defaultMigrationLocation(),
+    private val schema: SchemaOperations = FlywaySchemaOperations(dbConfig, migrationLocation),
+    private val poolFactory: (HikariConfig) -> HikariDataSource = ::HikariDataSource,
+) : AutoCloseable {
+    private var owner: HikariDataSource? = null
+    private var app: HikariDataSource? = null
+
+    val ownerDataSource: HikariDataSource get() = checkNotNull(owner) { "Owner pool is not initialized" }
+    val appDataSource: HikariDataSource get() = checkNotNull(app) { "App pool is not initialized" }
+
+    fun start() {
+        check(settings.mode != RuntimeMode.MIGRATE) { "Migration Job does not open connection pools" }
+        check(owner == null && app == null) { "Connection pools already initialized" }
+        val ownerConfig = poolConfig(appRole = false)
+        val appConfig = poolConfig(appRole = true)
+        if (settings.mode == RuntimeMode.LEGACY) schema.migrateAndValidate() else schema.validate()
+        try {
+            owner = poolFactory(ownerConfig)
+            app = poolFactory(appConfig)
+        } catch (failure: Throwable) {
+            try {
+                close()
+            } catch (_: Exception) {
+                // Preserve the startup failure; pool close attempted for both roles.
+            }
+            throw failure
+        }
+    }
+
+    fun migrateOnly() {
+        check(settings.mode == RuntimeMode.MIGRATE) { "Dedicated migration requires migrate mode" }
+        schema.migrateAndValidate()
+    }
+
+    private fun poolConfig(appRole: Boolean): HikariConfig {
+        val credentials = if (appRole) dbConfig.getConfig("app") else dbConfig
+        return HikariConfig().apply {
             driverClassName = dbConfig.getString("driverClassName")
             jdbcUrl = dbConfig.getString("jdbcUrl")
-            username = appConfig.getString("username")
-            password = appConfig.getString("password")
-
-            maximumPoolSize = appConfig.getInt("maximumPoolSize")
-
+            username = credentials.getString("username")
+            password = credentials.getString("password")
+            poolName = if (appRole) "HouseworkAppHikariPool" else "HouseworkHikariPool"
             connectionTestQuery = "SELECT 1"
-            poolName = "HouseworkAppHikariPool"
-            idleTimeout = 600000
-            maxLifetime = 1800000
-            connectionTimeout = 30000
-        }
 
-        HikariDataSource(hikariConfig)
-    }
-    val appDataSource: HikariDataSource by appDataSourceDelegate
-
-    /**
-     * 起動時にオーナー・appの両プールを初期化する
-     *
-     * 【なぜ必要？】
-     * lazyのままだと最初のDBアクセスまで初期化（Flyway含む）が遅延し、
-     * 起動直後のログで疎通確認ができない。Application.ktの起動処理から呼び出す。
-     */
-    fun initialize() {
-        dataSource
-        println("[DatabaseConfig] オーナープール初期化完了 (pool=${dataSource.poolName})")
-
-        appDataSource
-        println("[DatabaseConfig] app プール初期化完了 (pool=${appDataSource.poolName}, user=${appDataSource.username})")
-    }
-
-    /**
-     * 接続プールをシャットダウンする
-     *
-     * 【いつ使う？】
-     * - アプリケーション終了時
-     * - テスト後のクリーンアップ時
-     *
-     * 【isInitializedで確認する理由】
-     * 一度も使われていないプールに触れると、その時点でHikariDataSourceが
-     * 新規作成されてしまう（lazyの性質上）ため、初期化済みのものだけ閉じる。
-     */
-    fun close() {
-        if (dataSourceDelegate.isInitialized() && !dataSource.isClosed) {
-            dataSource.close()
-        }
-        if (appDataSourceDelegate.isInitialized() && !appDataSource.isClosed) {
-            appDataSource.close()
+            if (settings.mode == RuntimeMode.LEGACY) {
+                maximumPoolSize = credentials.getInt("maximumPoolSize")
+                idleTimeout = 600_000
+                maxLifetime = 1_800_000
+                connectionTimeout = 30_000
+            } else {
+                // Approved ADR initial connection budget: API owner 1/app 3; each private worker 1+1.
+                // Only allow a smaller override here. Increasing needs a budget/DB re-review (#123/#124).
+                val approvedMax = if (appRole && settings.mode == RuntimeMode.API) 3 else 1
+                val overridePath = if (appRole) "runtime.appMaximumPoolSize" else "runtime.ownerMaximumPoolSize"
+                val chosen = if (dbConfig.hasPath(overridePath)) dbConfig.getInt(overridePath) else approvedMax
+                require(chosen in 1..approvedMax) { "$overridePath exceeds the ADR connection budget" }
+                maximumPoolSize = chosen
+                minimumIdle = 0
+                idleTimeout = 60_000
+                maxLifetime = 600_000
+                connectionTimeout = 5_000
+                validationTimeout = 2_000
+                keepaliveTime = 0
+                initializationFailTimeout = 5_000
+            }
         }
     }
 
-    /**
-     * Flywayマイグレーションを実行
-     *
-     * 【Flywayとは？】
-     * - DBスキーマのバージョン管理ツール
-     * - db/migration/V1__*.sql 形式のファイルを順番に実行
-     * - 既に適用済みのマイグレーションはスキップ
-     *
-     * 【なぜ起動時に実行？】
-     * - Docker環境でアプリ起動時に自動でスキーマが最新になる
-     * - 手動でマイグレーションコマンドを実行する必要がない
-     *
-     * @param dbConfig データベース設定
-     */
-    private fun runMigrations(dbConfig: Config) {
-        val appRolePassword = dbConfig.getString("app.password")
-
-        // 【安全策】APP_PGPASSWORD未設定（ローカル既定値のまま）で、かつ接続先がローカル以外の
-        // 場合は起動を止める。公開リポジトリに書かれた既定パスワードでhousework_appロールが
-        // 本番DBに作られてしまうのを防ぐため。
-        val jdbcUrl = dbConfig.getString("jdbcUrl")
-        if (appRolePassword == "housework_app_password" && !isLocalHost(extractHost(jdbcUrl))) {
-            throw IllegalStateException(
-                "本番環境では APP_PGPASSWORD を設定してください" +
-                    "(公開リポジトリの既定パスワードで housework_app ロールが作られるのを防ぐため)"
-            )
+    override fun close() {
+        val previousApp = app
+        val previousOwner = owner
+        app = null
+        owner = null
+        try {
+            previousApp?.close()
+        } finally {
+            previousOwner?.close()
         }
+    }
+}
 
-        val flyway = Flyway.configure()
-            .dataSource(
-                dbConfig.getString("jdbcUrl"),
-                dbConfig.getString("username"),
-                dbConfig.getString("password")
-            )
-            // マイグレーションファイルの場所（Docker環境のみ）
-            // Docker環境では /app/db/migration にコピーされている
-            .locations("filesystem:/app/db/migration")
-            // V21のhousework_appロール作成で使うパスワード（migrationにパスワードを直書きしないため）
-            .placeholders(mapOf("appRolePassword" to appRolePassword))
-            .load()
+/** Safe, secret-free schema startup error that the entrypoint can report. */
+internal class DatabaseSchemaException(message: String) : IllegalStateException(message)
 
-        // マイグレーション実行（適用済みはスキップ）
+internal interface SchemaOperations {
+    fun migrateAndValidate()
+    fun validate()
+}
+
+internal class FlywaySchemaOperations(
+    private val dbConfig: Config,
+    private val location: String,
+) : SchemaOperations {
+    private val logger = LoggerFactory.getLogger(javaClass)
+
+    private fun flyway(): Flyway = Flyway.configure()
+        .dataSource(dbConfig.getString("jdbcUrl"), dbConfig.getString("username"), dbConfig.getString("password"))
+        .locations(location)
+        .placeholders(mapOf("appRolePassword" to dbConfig.getString("app.password")))
+        .load()
+
+    override fun migrateAndValidate() = checked("migration") {
+        val flyway = flyway()
         val result = flyway.migrate()
-        println("Flyway migration completed: ${result.migrationsExecuted} migrations applied")
+        validateExpectedSchema(flyway)
+        logger.info("Flyway migration completed: {} migrations applied", result.migrationsExecuted)
     }
 
-    /** ローカル開発・Docker Compose内で使われるホスト名 */
-    private val LOCAL_HOSTS = setOf(
-        "localhost",
-        "127.0.0.1",
-        "postgres",
-        "housework-db",
-        "housework-mt-db",
-        "host.docker.internal"
-    )
-
-    private fun isLocalHost(host: String): Boolean = host in LOCAL_HOSTS
-
-    /** "jdbc:postgresql://<host>:<port>/<db>" からhost部分だけを取り出す */
-    private fun extractHost(jdbcUrl: String): String {
-        val afterScheme = jdbcUrl.substringAfter("://")
-        val hostAndPort = afterScheme.substringBefore("/")
-        return hostAndPort.substringBefore(":")
+    override fun validate() = checked("validation") {
+        validateExpectedSchema(flyway())
     }
+
+    private fun validateExpectedSchema(flyway: Flyway) {
+        flyway.validate()
+        val info = flyway.info()
+        // validate's ignore patterns and version rules must not permit a release with a pending/future schema.
+        check(info.current() != null && info.pending().isEmpty() &&
+            info.all().none { it.state.name.startsWith("FUTURE") }) {
+            "Database schema must match the expected release; run the approved migration Job first"
+        }
+    }
+
+    /** Flyway failure SQL can contain the resolved password placeholder (V21). Do not log it. */
+    private fun checked(action: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (failure: Exception) {
+            throw DatabaseSchemaException("Flyway $action failed (${failure.javaClass.simpleName}); verify the expected schema and migration Job in the approved environment")
+        }
+    }
+}
+
+internal fun defaultMigrationLocation(): String {
+    // Container image uses /app/db/migration. Local Gradle run/test uses backend/db/migration.
+    val candidates = listOf(Path.of("/app/db/migration"), Path.of("db/migration"), Path.of("backend/db/migration"))
+    val path = candidates.firstOrNull { Files.isDirectory(it) }
+        ?: error("Flyway migration directory is missing")
+    return "filesystem:${path.toAbsolutePath()}"
 }

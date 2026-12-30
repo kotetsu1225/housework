@@ -111,7 +111,7 @@ class NotificationDeliveryLedgerIntegrationTest {
     fun `保持期間より古い完了だけ削除し失敗解決待ちのleaseを捨てない`() {
         val family = TestFixtures.createTenantWithMember(PostgresTestDatabase.ownerDsl(), "家", "太郎", "ledger-retention@example.com")
         val key = NotificationDeliveryLedger.Key(family.tenantId, "tomorrow", family.memberId, subscribe(family).id, "old")
-        val old = now.minus(Duration.ofDays(31))
+        val old = now.minus(Duration.ofDays(32))
         val token = UUID.randomUUID()
         PostgresTestDatabase.inTenantTransaction(family.tenantId) {
             ledger.claim(key, token, old, it)
@@ -119,7 +119,7 @@ class NotificationDeliveryLedgerIntegrationTest {
             ledger.claim(key.copy(deliveryKey = "pending-old"), token, old, it)
             ledger.claim(key.copy(deliveryKey = "new"), token, now, it)
             ledger.complete(key.copy(deliveryKey = "new"), token, true, now, it)
-            assertEquals(1, ledger.pruneCompletedBefore(family.tenantId, now.minus(Duration.ofDays(30)), it))
+            assertEquals(1, ledger.pruneCompletedBefore(family.tenantId, now.minus(Duration.ofDays(31)), it))
             assertEquals(setOf("pending-old", "new"),
                 it.fetch("SELECT delivery_key FROM scheduled_notification_deliveries")
                     .map { row -> row.get(0, String::class.java) }.toSet())

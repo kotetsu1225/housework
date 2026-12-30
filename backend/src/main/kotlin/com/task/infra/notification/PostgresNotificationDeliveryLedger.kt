@@ -13,6 +13,8 @@ import java.util.UUID
 /**
  * Parameterized SQL for the new V25 table. No generated schema rewrite or owner connection.
  * PostgreSQL uses the same PK to atomically acquire/renew a lease on contention.
+ * Plain-SQL jOOQ binds OffsetDateTime as varchar; explicit timestamptz casts preserve the offset.
+
  */
 @Singleton
 class PostgresNotificationDeliveryLedger : NotificationDeliveryLedger {
@@ -40,11 +42,11 @@ class PostgresNotificationDeliveryLedger : NotificationDeliveryLedger {
             INSERT INTO scheduled_notification_deliveries
                 (tenant_id, job, recipient_member_id, subscription_id, channel, delivery_key,
                  state, lease_token, lease_until, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'IN_FLIGHT', ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, 'IN_FLIGHT', ?, CAST(? AS timestamptz), CAST(? AS timestamptz))
             ON CONFLICT (tenant_id, job, recipient_member_id, subscription_id, channel, delivery_key)
             DO UPDATE SET lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until
             WHERE scheduled_notification_deliveries.state = 'IN_FLIGHT'
-              AND scheduled_notification_deliveries.lease_until <= ?
+              AND scheduled_notification_deliveries.lease_until <= CAST(? AS timestamptz)
             """.trimIndent(),
             *key.args(), token, now.plusSeconds(200).offset(), now.offset(), now.offset(),
         )
@@ -66,7 +68,7 @@ class PostgresNotificationDeliveryLedger : NotificationDeliveryLedger {
         check(session.execute(
             """
             UPDATE scheduled_notification_deliveries
-            SET state = ?, sent_at = ?, lease_token = NULL, lease_until = NULL
+            SET state = ?, sent_at = CAST(? AS timestamptz), lease_token = NULL, lease_until = NULL
             WHERE $KEY_WHERE AND state = 'IN_FLIGHT' AND lease_token = ?
             """.trimIndent(),
             if (terminal) "TERMINAL" else "SENT", now.offset(), *key.args(), token,
@@ -76,7 +78,7 @@ class PostgresNotificationDeliveryLedger : NotificationDeliveryLedger {
     override fun release(key: NotificationDeliveryLedger.Key, token: UUID, now: Instant, session: DSLContext) {
         session.execute(
             // Keep a durable pending record for monitoring/manual replay, available immediately.
-            "UPDATE scheduled_notification_deliveries SET lease_until = ? WHERE $KEY_WHERE AND state = 'IN_FLIGHT' AND lease_token = ?",
+            "UPDATE scheduled_notification_deliveries SET lease_until = CAST(? AS timestamptz) WHERE $KEY_WHERE AND state = 'IN_FLIGHT' AND lease_token = ?",
             now.offset(), *key.args(), token,
         )
     }
@@ -85,7 +87,7 @@ class PostgresNotificationDeliveryLedger : NotificationDeliveryLedger {
         session.execute(
             """
             DELETE FROM scheduled_notification_deliveries
-            WHERE tenant_id = ? AND created_at < ? AND state IN ('SENT','TERMINAL')
+            WHERE tenant_id = ? AND created_at < CAST(? AS timestamptz) AND state IN ('SENT','TERMINAL')
             """.trimIndent(), tenant.value, cutoff.offset()
         )
 

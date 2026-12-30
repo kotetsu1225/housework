@@ -84,7 +84,13 @@ class RelayOutboxEventsUseCaseImpl constructor(
                             val latest = outboxRepository.findById(source.id, session)
                             if (latest?.status == OutboxStatus.PUBLISHED || latest?.status == OutboxStatus.PROCESSED) emptyList()
                             else throw RelaySourceUnavailable("Outbox event is unavailable or locked")
-                        } else listOf(locked)
+                        } else {
+                            check(locked.tenantId == source.tenantId &&
+                                DomainEventSerializer.extractEventId(locked.payload) == eventId) {
+                                "Outbox source changed while acquiring relay lock"
+                            }
+                            listOf(locked)
+                        }
                     }
                 }
             } ?: outboxRepository.findPendingForUpdateSkipLocked(session, input.batchSize)

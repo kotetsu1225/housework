@@ -70,7 +70,7 @@ class TenantPushNotificationDelivery constructor(
         if (job == "daily-incomplete") {
             // Retention only once per daily job/tenant (not every reminder).
             database.withTransaction(tenantId) { session ->
-                ledger.pruneCompletedBefore(tenantId, clock.instant().minus(Duration.ofDays(30)), session)
+                ledger.pruneCompletedBefore(tenantId, clock.instant().minus(Duration.ofDays(31)), session)
             }
         }
         for (message in messages) {

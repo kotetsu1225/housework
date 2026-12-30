@@ -1,19 +1,8 @@
 import type { Member } from '../types'
 
-/**
- * ランキングメダルを取得
- */
+/** ランキングの表示文言（DESIGN.md §6: 絵文字は使わない） */
 export function getRankingMedal(rank: number): string {
-  switch (rank) {
-    case 1:
-      return '🥇'
-    case 2:
-      return '🥈'
-    case 3:
-      return '🥉'
-    default:
-      return `${rank}`
-  }
+  return `${rank}位`
 }
 
 /**

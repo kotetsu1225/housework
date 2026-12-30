@@ -61,13 +61,17 @@ function decodeJwtPayload(token: string): {
  * @param token - JWTトークン
  * @returns 有効ならtrue
  */
-function isTokenValid(token: string): boolean {
+function validTokenPayload(token: string) {
   const payload = decodeJwtPayload(token)
-  if (!payload) return false
-  // tenantId の無い（または空の）トークンは旧トークンとして無効扱いにする
-  if (!payload.tenantId) return false
-  // exp はUNIXタイムスタンプ（秒単位）
-  return payload.exp * 1000 > Date.now()
+  // UI のセッション判定。署名・認可の確認は必ずバックエンドが行う。
+  if (
+    !payload ||
+    typeof payload.tenantId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.tenantId) ||
+    !Number.isFinite(payload.exp) ||
+    payload.exp * 1000 <= Date.now()
+  ) return null
+  return { ...payload, tenantId: payload.tenantId }
 }
 
 /**
@@ -113,10 +117,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * トークンからユーザー情報を復元
    */
   const restoreUserFromToken = useCallback(async (token: string): Promise<User | null> => {
-    const payload = decodeJwtPayload(token)
+    const payload = validTokenPayload(token)
     if (!payload) return null
-    // tenantId の無いトークンは無効（呼び出し元のisTokenValidでも弾かれるが念のため）
-    if (!payload.tenantId) return null
 
     // ローカルストレージからユーザー情報を取得
     const storedUser = localStorage.getItem(STORAGE_KEYS.CURRENT_USER)
@@ -125,7 +127,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const parsed = JSON.parse(storedUser) as User
         // 保存済みユーザーはトークンと同じメンバーのときだけ使い、tenantId は常にトークンの値にする
         // (マルチテナント化より前に保存されたデータには tenantId が無いため)
-        if (parsed.id === payload.sub) {
+        if (parsed.id === payload.sub && (parsed.tenantId === undefined || parsed.tenantId === payload.tenantId)) {
           return { ...parsed, tenantId: payload.tenantId }
         }
       } catch {
@@ -156,7 +158,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const initAuth = async () => {
       const token = getStoredToken()
 
-      if (token && isTokenValid(token)) {
+      if (token && validTokenPayload(token)) {
         const userData = await restoreUserFromToken(token)
         if (userData) {
           setUser(userData)
@@ -190,18 +192,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // バックエンドにログインリクエスト
         const response = await loginApi({ email, password })
 
-        // トークンを保存
-        setStoredToken(response.token)
-
-        // トークンからユーザー情報を取得
-        const payload = decodeJwtPayload(response.token)
-        if (!payload || !payload.tenantId) {
+        // 旧 tenant なし・不正な期限/tenant のトークンは保存せずセッションを破棄する。
+        const payload = validTokenPayload(response.token)
+        if (!payload) {
+          clearSession()
           setError('トークンの解析に失敗しました')
           return false
         }
+        setStoredToken(response.token)
 
         // ログイン時はAPIからメンバー情報を取得してemailを取得
-        const member = await getMember(payload.sub)
+        const member = await getMember(payload.sub).catch((err: unknown) => {
+          clearSession()
+          throw err
+        })
         const userData: User = {
           id: payload.sub,
           name: response.memberName,
@@ -231,7 +235,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false)
       }
     },
-    [saveUserToStorage]
+    [saveUserToStorage, clearSession]
   )
 
   /**
@@ -261,15 +265,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           password,
         })
 
-        // トークンを保存
-        setStoredToken(response.token)
-
-        // トークンからユーザー情報を取得
-        const payload = decodeJwtPayload(response.token)
-        if (!payload || !payload.tenantId) {
+        // 旧 tenant なし・不正な期限/tenant のトークンは保存せずセッションを破棄する。
+        const payload = validTokenPayload(response.token)
+        if (!payload) {
+          clearSession()
           setError('トークンの解析に失敗しました')
           return false
         }
+        setStoredToken(response.token)
 
         const userData: User = {
           id: payload.sub,
@@ -301,7 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false)
       }
     },
-    [saveUserToStorage]
+    [saveUserToStorage, clearSession]
   )
 
   /**

@@ -31,6 +31,8 @@ import com.task.presentation.WorkerHandler
 import com.task.presentation.unavailableWorkerHandler
 import com.task.presentation.handleSchedulerJob
 import com.task.presentation.handleRelayJob
+import com.task.presentation.handlePubSubPush
+import com.task.usecase.outbox.OutboxEventProcessor
 import com.task.scheduler.ScheduledJobDispatcher
 import com.task.scheduler.RelayJobDispatcher
 import com.task.scheduler.DailyTaskGenerationScheduler
@@ -164,7 +166,7 @@ private fun productionComponents(runtime: RuntimeSettings, config: Config) = Htt
             WorkerRole.SCHEDULER -> handleSchedulerJob(endpoint.path.substringAfterLast('/'), call,
                 injector.getInstance(ScheduledJobDispatcher::class.java))
             WorkerRole.RELAY -> handleRelayJob(call, injector.getInstance(RelayJobDispatcher::class.java))
-            WorkerRole.EVENTS -> unavailableWorkerHandler(endpoint, call) // #122 owns this adapter.
+            WorkerRole.EVENTS -> handlePubSubPush(call, injector.getInstance(OutboxEventProcessor::class.java))
         }
     },
 )

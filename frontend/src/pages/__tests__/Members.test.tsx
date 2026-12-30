@@ -110,6 +110,21 @@ describe('Members', () => {
           within(dialog).getByText('このメールアドレスは既に登録されています')
         ).toBeInTheDocument()
       })
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      expect(within(dialog).getByLabelText('名前')).toHaveValue('タロウ')
+      expect(within(dialog).getByLabelText('メールアドレス')).toHaveValue('taro@example.com')
+      expect(within(dialog).getByLabelText('パスワード')).toHaveValue('password123')
+    })
+
+    it('追加成功時は同じ家族のメンバー一覧を更新しモーダルを閉じる', async () => {
+      vi.mocked(api.getMembers).mockResolvedValue({ members: [] })
+      vi.mocked(api.createMember).mockResolvedValue({ id: 'new-user', name: 'タロウ', email: 'taro@example.com', familyRole: 'FATHER' })
+      renderMembersPage()
+      const dialog = await openAddModal()
+      await fillAndSubmit(dialog)
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(screen.getByRole('button', { name: 'タロウの詳細を見る' })).toBeInTheDocument()
+      expect(api.createMember).toHaveBeenCalledWith({ name: 'タロウ', email: 'taro@example.com', familyRole: 'FATHER', password: 'password123' })
     })
 
     it('409以外のエラーのときは従来どおりAPIのメッセージを表示する', async () => {

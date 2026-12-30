@@ -6,11 +6,9 @@ import com.google.cloud.pubsub.v1.Subscriber
 import com.google.inject.Inject
 import com.google.inject.Singleton
 import com.google.pubsub.v1.PubsubMessage
-import com.task.domain.tenant.TenantId
 import com.task.infra.outbox.OutboxMessageAttributes
 import com.task.usecase.outbox.OutboxEventProcessor
 import org.slf4j.LoggerFactory
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -18,9 +16,9 @@ import java.util.concurrent.TimeoutException
  * outboxのイベントをPub/Subのstreaming pullで受け取り、tenantスコープで処理するsubscriber
  * (issue #61)。Ktorアプリと同一プロセス内でpullする(公開エンドポイント不要、Railwayのまま動く)。
  *
- * publish側(#72のリレー)からは[OutboxMessageAttributes]で定義された`eventId` / `eventType` /
- * `tenantId`のmessage attributeが必ず付与されている前提。実際の処理は[OutboxEventProcessor]に
- * 委譲し、このクラス自身はack/nackの判断だけを持つ薄いレイヤーにする。
+ * publish側(#72のリレー)からは[OutboxMessageAttributes]で定義された7属性が付与される。
+ * #122 で HTTP push と検証・処理判定を共有し、このクラス自身は streaming pull の
+ * ack/nack 変換だけを持つ。生payloadや属性値・例外本体をログに出さない。
  *
  * 【1イベント = 1トランザクション、失敗の扱い】
  * 配信はat-least-onceであり、[OutboxEventProcessor]の先の`HandleTaskDefinitionDeletedUseCase`が
@@ -52,6 +50,7 @@ class DomainEventSubscriber @Inject constructor(
 ) {
 
     private val logger = LoggerFactory.getLogger(this::class.java)
+    private val delivery = PubSubEventDelivery(outboxEventProcessor)
 
     private var subscriber: Subscriber? = null
 
@@ -91,54 +90,11 @@ class DomainEventSubscriber @Inject constructor(
      * テストから直接呼べるように`internal`にしている(単体テストではエミュレータを使わない)。
      */
     internal fun handleMessage(message: PubsubMessage, consumer: AckReplyConsumer) {
-        val attributes = message.attributesMap
-        val eventIdRaw = attributes[OutboxMessageAttributes.EVENT_ID]
-        val eventType = attributes[OutboxMessageAttributes.EVENT_TYPE]
-        val tenantIdRaw = attributes[OutboxMessageAttributes.TENANT_ID]
-
-        if (eventIdRaw == null || eventType == null || tenantIdRaw == null) {
-            logger.error(
-                "必須のmessage attributeが欠落しています: eventId=$eventIdRaw, eventType=$eventType, " +
-                    "tenantId=$tenantIdRaw"
-            )
-            consumer.nack()
-            return
-        }
-
-        val eventId = try {
-            UUID.fromString(eventIdRaw)
-        } catch (e: IllegalArgumentException) {
-            logger.error("eventId属性がUUID形式ではありません: $eventIdRaw", e)
-            consumer.nack()
-            return
-        }
-
-        val tenantId = try {
-            TenantId.from(tenantIdRaw)
-        } catch (e: IllegalArgumentException) {
-            logger.error("tenantId属性がUUID形式ではありません: $tenantIdRaw", e)
-            consumer.nack()
-            return
-        }
-
-        val payload = message.data.toStringUtf8()
-
-        try {
-            when (outboxEventProcessor.process(eventId, eventType, tenantId, payload)) {
-                OutboxEventProcessor.Result.Processed,
-                OutboxEventProcessor.Result.AlreadyProcessed -> consumer.ack()
-
-                OutboxEventProcessor.Result.UnknownEventType -> {
-                    logger.error(
-                        "未知のeventTypeです(dead letterへ委ねます): eventId=$eventId, " +
-                            "tenantId=${tenantId.value}, eventType=$eventType"
-                    )
-                    consumer.nack()
-                }
-            }
-        } catch (e: Exception) {
-            logger.error("イベント処理に失敗しました: eventId=$eventId, tenantId=${tenantId.value}", e)
-            consumer.nack()
+        val envelope = RawPubSubEnvelope(message.messageId, message.attributesMap, message.data.toByteArray())
+        when (delivery.deliver(envelope)) {
+            PubSubDeliveryOutcome.ACK -> consumer.ack()
+            PubSubDeliveryOutcome.INVALID,
+            PubSubDeliveryOutcome.RETRY -> consumer.nack()
         }
     }
 

@@ -14,6 +14,7 @@ vi.mock('../../api', () => ({
   registerApi: vi.fn(),
   getStoredToken: vi.fn(),
   setStoredToken: vi.fn(),
+  removeStoredToken: vi.fn(),
   ApiError: class ApiError extends Error {
     constructor(message: string, public status: number) {
       super(message)
@@ -22,7 +23,7 @@ vi.mock('../../api', () => ({
 }))
 
 // JWTペイロードのモック作成ヘルパー
-const createMockToken = (sub: string, role: string, tenantId: string | null = 'tenant-1') => {
+const createMockToken = (sub: string, role: string, tenantId: string | null = '00000000-0000-4000-8000-000000000001') => {
   const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
   const payloadObj: Record<string, unknown> = {
     sub,
@@ -91,17 +92,17 @@ describe('Register', () => {
   describe('役割選択', () => {
     it('デフォルトで父が選択されている', () => {
       renderRegisterPage()
-      const fatherButton = screen.getByRole('button', { name: /父/ })
-      expect(fatherButton).toHaveClass('border-coral-500')
+      const fatherButton = screen.getByRole('radio', { name: /父/ })
+      expect(fatherButton).toHaveClass('border-accent')
     })
 
     it('役割を変更できる', async () => {
       renderRegisterPage()
-      fireEvent.click(screen.getByRole('button', { name: /母/ }))
+      fireEvent.click(screen.getByRole('radio', { name: /母/ }))
       
       await waitFor(() => {
-        const motherButton = screen.getByRole('button', { name: /母/ })
-        expect(motherButton).toHaveClass('border-coral-500')
+        const motherButton = screen.getByRole('radio', { name: /母/ })
+        expect(motherButton).toHaveClass('border-accent')
       })
     })
   })
@@ -151,6 +152,7 @@ describe('Register', () => {
 
     it('名前が空の場合ボタンが無効化される', async () => {
       renderRegisterPage()
+      fireEvent.change(screen.getByLabelText('家族の名前'), { target: { value: '山田家' } })
       fireEvent.change(screen.getByLabelText('メールアドレス'), { target: { value: 'test@example.com' } })
       fireEvent.change(screen.getByLabelText('パスワード'), { target: { value: 'password' } })
       fireEvent.change(screen.getByLabelText('パスワード（確認）'), { target: { value: 'password' } })
@@ -161,6 +163,7 @@ describe('Register', () => {
 
     it('パスワードが一致しない場合ボタンが無効化される', async () => {
       renderRegisterPage()
+      fireEvent.change(screen.getByLabelText('家族の名前'), { target: { value: '山田家' } })
       fireEvent.change(screen.getByLabelText('名前'), { target: { value: 'test' } })
       fireEvent.change(screen.getByLabelText('メールアドレス'), { target: { value: 'test@example.com' } })
       fireEvent.change(screen.getByLabelText('パスワード'), { target: { value: 'password' } })
@@ -169,6 +172,41 @@ describe('Register', () => {
       const button = screen.getByRole('button', { name: '登録する' })
       expect(button).toBeDisabled()
     })
+  })
+
+  it.each(['家', '家'.repeat(255)])('家族名の許容境界（%s）を登録する', async (familyName) => {
+    const token = createMockToken('new-user', 'FATHER')
+    vi.mocked(api.registerApi).mockResolvedValue({ token, memberId: 'new-user', memberName: '新規ユーザー', role: 'FATHER' })
+    renderRegisterPage()
+    fireEvent.change(screen.getByLabelText('家族の名前'), { target: { value: familyName } })
+    fireEvent.change(screen.getByLabelText('名前'), { target: { value: '新規ユーザー' } })
+    fireEvent.change(screen.getByLabelText('メールアドレス'), { target: { value: 'new@example.com' } })
+    fireEvent.change(screen.getByLabelText('パスワード'), { target: { value: 'password' } })
+    fireEvent.change(screen.getByLabelText('パスワード（確認）'), { target: { value: 'password' } })
+    expect(screen.getByRole('button', { name: '登録する' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }))
+    expect(await screen.findByText('ホームページ')).toBeInTheDocument()
+    expect(api.registerApi).toHaveBeenCalledWith({
+      familyName, name: '新規ユーザー', email: 'new@example.com', familyRole: 'FATHER', password: 'password',
+    })
+  })
+
+  it('家族名と名前をtrimし、409でも登録画面に留まり入力値を保持する', async () => {
+    vi.mocked(api.registerApi).mockRejectedValue(new api.ApiError('Conflict', 409))
+    renderRegisterPage()
+    fireEvent.change(screen.getByLabelText('家族の名前'), { target: { value: '  山田家  ' } })
+    fireEvent.change(screen.getByLabelText('名前'), { target: { value: '  新規ユーザー  ' } })
+    fireEvent.change(screen.getByLabelText('メールアドレス'), { target: { value: 'new@example.com' } })
+    fireEvent.change(screen.getByLabelText('パスワード'), { target: { value: 'password' } })
+    fireEvent.change(screen.getByLabelText('パスワード（確認）'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }))
+    expect(await screen.findByText('このメールアドレスは既に登録されています')).toBeInTheDocument()
+    expect(api.registerApi).toHaveBeenCalledWith({
+      familyName: '山田家', name: '新規ユーザー', email: 'new@example.com', familyRole: 'FATHER', password: 'password',
+    })
+    expect(screen.getByLabelText('家族の名前')).toHaveValue('  山田家  ')
+    expect(screen.getByLabelText('メールアドレス')).toHaveValue('new@example.com')
+    expect(screen.queryByText('ホームページ')).not.toBeInTheDocument()
   })
 
   describe('登録処理', () => {

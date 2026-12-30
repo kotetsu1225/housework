@@ -13,6 +13,7 @@ import com.task.infra.outbox.OutboxRepository
 import com.task.infra.outbox.OutboxStatus
 import com.task.infra.outbox.RelayMetricReporter
 import com.task.infra.outbox.relayMetricsSnapshot
+import com.task.infra.outbox.safeRelayPublishFailure
 import com.task.infra.pubsub.PubSubClientFactory
 import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
@@ -114,8 +115,12 @@ class RelayOutboxEventsUseCaseImpl constructor(
                         publisher.publish(buildMessage(record))
                             .get(PUBLISH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                     } catch (e: Exception) {
-                        logger.error("Failed to publish outbox event: ${record.id}", e)
-                        outboxRepository.update(record.incrementRetry(e.message ?: "Unknown error"), session)
+                        val failureType = safeRelayPublishFailure(e)
+                        // Internal outbox UUID plus attempt/type is actionable without
+                        // exposing the SDK exception text, payload, credentials or tenant ID.
+                        logger.error("Outbox publish failure rowId={} attempt={} maxAttempts={} type={}",
+                            record.id, record.retryCount + 1, record.maxRetries, failureType)
+                        outboxRepository.update(record.incrementRetry(failureType), session)
                         failedCount++
                         return@forEach
                     }

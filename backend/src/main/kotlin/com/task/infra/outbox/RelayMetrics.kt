@@ -92,3 +92,15 @@ internal fun relayMetricsSnapshot(session: DSLContext, effectiveBackendLimit: In
         effectiveBackendLimit = effectiveBackendLimit,
     )
 }
+
+/** Fixed metadata only: nested SDK exceptions can include message bodies, URLs,
+ * credentials or request attributes; never persist/print exception.message. */
+internal fun safeRelayPublishFailure(error: Exception): String {
+    val cause = (error as? java.util.concurrent.ExecutionException)?.cause ?: error
+    return if (cause is com.google.api.gax.rpc.ApiException) {
+        "ApiException:${cause.statusCode.code.name}"
+    } else {
+        cause.javaClass.simpleName.takeIf { it.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,79}")) }
+            ?: "Exception"
+    }
+}

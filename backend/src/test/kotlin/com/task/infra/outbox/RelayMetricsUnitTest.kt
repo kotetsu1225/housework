@@ -45,6 +45,15 @@ class RelayMetricsUnitTest {
     }
 
     @Test
+    fun `nested publish diagnostics preserve exception type and never the message or credentials`() {
+        val hidden = "apiKey=SECRET synthetic payload"
+        assertEquals("TimeoutException", safeRelayPublishFailure(java.util.concurrent.TimeoutException(hidden)))
+        assertEquals("IllegalArgumentException", safeRelayPublishFailure(
+            java.util.concurrent.ExecutionException(IllegalArgumentException(hidden))))
+        assertEquals("Exception", safeRelayPublishFailure(object : Exception(hidden) {}))
+    }
+
+    @Test
     fun `sample clock is read after query to avoid false future timestamp during concurrent insert`() {
         var queryFinished = false
         reporter.fallback({

@@ -10,6 +10,7 @@ import com.task.domain.taskDefinition.event.TaskDefinitionDeleted
 import com.task.domain.taskExecution.TaskExecution
 import com.task.domain.taskExecution.TaskExecutionRepository
 import com.task.domain.tenant.TenantId
+import com.task.infra.config.WorkerRole
 import com.task.infra.database.Database
 import com.task.infra.database.jooq.tables.references.COMPLETED_DOMAIN_EVENTS
 import com.task.infra.database.jooq.tables.references.TASK_EXECUTIONS
@@ -21,6 +22,8 @@ import com.task.infra.outbox.OutboxRepositoryImpl
 import com.task.infra.taskDefinition.TaskDefinitionRepositoryImpl
 import com.task.infra.taskExecution.TaskExecutionRepositoryImpl
 import com.task.presentation.handlePubSubPush
+import com.task.presentation.WorkerEndpoint
+import com.task.presentation.configureWorkerRoutes
 import com.task.support.PostgresTestDatabase
 import com.task.support.TestFixtures
 import com.task.usecase.outbox.HandleTaskDefinitionDeletedUseCaseImpl
@@ -30,10 +33,7 @@ import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
-import io.ktor.server.application.call
 import io.ktor.server.config.MapApplicationConfig
-import io.ktor.server.routing.post
-import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
@@ -117,7 +117,10 @@ class PubSubPushIsolationTest {
     private fun ApplicationTestBuilder.setup(processor: OutboxEventProcessor) {
         environment { config = MapApplicationConfig() }
         application {
-            routing { post("/internal/events/pubsub") { handlePubSubPush(call, processor) } }
+            configureWorkerRoutes(WorkerRole.EVENTS) { endpoint, call ->
+                assertEquals(WorkerEndpoint.PUBSUB_EVENTS, endpoint)
+                handlePubSubPush(call, processor)
+            }
         }
     }
 

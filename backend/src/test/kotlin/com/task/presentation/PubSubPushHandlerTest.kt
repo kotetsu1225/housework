@@ -2,6 +2,7 @@ package com.task.presentation
 
 import com.google.pubsub.v1.PubsubMessage
 import com.task.domain.tenant.TenantId
+import com.task.infra.config.WorkerRole
 import com.task.infra.outbox.OutboxMessageAttributes
 import com.task.infra.pubsub.MAX_PUBSUB_PUSH_BODY_BYTES
 import com.task.infra.pubsub.fixturePubSubMessage
@@ -9,15 +10,13 @@ import com.task.infra.pubsub.wrappedPushBody
 import com.task.usecase.outbox.HandleTaskDefinitionDeletedUseCase
 import com.task.usecase.outbox.OutboxEventProcessor
 import io.ktor.client.request.post
+import io.ktor.client.request.get
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
-import io.ktor.server.application.call
 import io.ktor.server.config.MapApplicationConfig
-import io.ktor.server.routing.post
-import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
@@ -53,12 +52,15 @@ class PubSubPushHandlerTest {
             }
     }
 
-    private fun ApplicationTestBuilder.setup(processor: OutboxEventProcessor) {
-        // Test the handler at its HTTP boundary. Actual registration is owned
-        // by the #120 WorkerRoutes events-only seam, not this test application.
+    private fun ApplicationTestBuilder.setup(processor: OutboxEventProcessor, role: WorkerRole = WorkerRole.EVENTS) {
+        // Real #120 WorkerRoutes registration; fake processor only at the
+        // database boundary. IAM authorization itself is the staging gate.
         environment { config = MapApplicationConfig() }
         application {
-            routing { post("/internal/events/pubsub") { handlePubSubPush(call, processor) } }
+            configureWorkerRoutes(role) { endpoint, call ->
+                assertEquals(WorkerEndpoint.PUBSUB_EVENTS, endpoint)
+                handlePubSubPush(call, processor)
+            }
         }
     }
 
@@ -67,6 +69,34 @@ class PubSubPushHandlerTest {
             contentType(ContentType.Application.Json)
             setBody(body)
         }
+
+    @Test
+    fun `events worker exposes health and push but not scheduler relay or customer API paths`() = testApplication {
+        val processor = FakeProcessor()
+        setup(processor)
+        assertEquals(HttpStatusCode.OK, client.get("/health").status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/member").status)
+        assertEquals(HttpStatusCode.NotFound, client.post("/internal/jobs/daily-generation").status)
+        assertEquals(HttpStatusCode.NotFound, client.post("/internal/jobs/outbox-relay").status)
+        assertEquals(HttpStatusCode.NoContent, send(wrappedPushBody(fixturePubSubMessage())).status)
+        assertEquals(1, processor.received.size)
+    }
+
+    @Test
+    fun `scheduler worker never registers PubSub push path`() = testApplication {
+        val processor = FakeProcessor()
+        setup(processor, WorkerRole.SCHEDULER)
+        assertEquals(HttpStatusCode.NotFound, send(wrappedPushBody(fixturePubSubMessage())).status)
+        assertEquals(0, processor.received.size)
+    }
+
+    @Test
+    fun `relay worker never registers PubSub push path`() = testApplication {
+        val processor = FakeProcessor()
+        setup(processor, WorkerRole.RELAY)
+        assertEquals(HttpStatusCode.NotFound, send(wrappedPushBody(fixturePubSubMessage())).status)
+        assertEquals(0, processor.received.size)
+    }
 
     @Test
     fun `valid wrapped request acknowledges only the business event with 204 and empty response`() = testApplication {

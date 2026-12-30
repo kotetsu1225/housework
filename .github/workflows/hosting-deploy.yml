@@ -1,0 +1,95 @@
+name: Hosting deploy (manual only)
+on:
+  workflow_dispatch:
+    inputs:
+      destination:
+        description: 'Deploy to an explicitly approved isolated environment'
+        required: true
+        type: choice
+        options: [staging, production]
+permissions:
+  contents: read
+concurrency:
+  group: hosting-deploy-${{ inputs.destination }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    # Only release branch for staging; only main for production.
+    if: >-
+      (inputs.destination == 'production' && github.ref == 'refs/heads/main') ||
+      (inputs.destination == 'staging' && (github.ref == 'refs/heads/feature/housework-final' || github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test -- --run
+      - run: node --test scripts/hosting-contract.test.mjs
+      - run: node scripts/hosting-build.mjs
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/hosting-browser.mjs
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: hosting-${{ inputs.destination }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+      # This key is public; the private key is backend Secret Manager only.
+      VITE_VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
+      STAGING_PROJECT_ID: ${{ vars.STAGING_PROJECT_ID }}
+      PRODUCTION_PROJECT_ID: ${{ vars.PRODUCTION_PROJECT_ID }}
+      APPROVED_RELEASE_SHA: ${{ vars.APPROVED_RELEASE_SHA }}
+      DESTINATION: ${{ inputs.destination }}
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Refuse missing, overlapping or incorrect environment
+        run: |
+          set -eu
+          test "$APPROVED_RELEASE_SHA" = "$GITHUB_SHA"
+          test -n "$STAGING_PROJECT_ID"
+          test -n "$PRODUCTION_PROJECT_ID"
+          test "$STAGING_PROJECT_ID" != "$PRODUCTION_PROJECT_ID"
+          test -n "$VITE_VAPID_PUBLIC_KEY"
+          case "$DESTINATION" in
+            staging) test "$FIREBASE_PROJECT_ID" = "$STAGING_PROJECT_ID" ;;
+            production) test "$FIREBASE_PROJECT_ID" = "$PRODUCTION_PROJECT_ID" ;;
+            *) exit 1 ;;
+          esac
+      - run: npm ci
+      - run: node scripts/hosting-build.mjs
+      - name: Authenticate to the approved project with short-lived ADC
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_HOSTING_DEPLOY_SA }}
+          project_id: ${{ vars.FIREBASE_PROJECT_ID }}
+          create_credentials_file: true
+      - name: Deploy Hosting only (preview never targets production)
+        run: |
+          set -eu
+          if [ "$DESTINATION" = staging ]; then
+            npx --yes firebase-tools@16.0.1 hosting:channel:deploy "release-${GITHUB_SHA:0:12}" --expires 1d --project "$FIREBASE_PROJECT_ID" --non-interactive
+          else
+            npx --yes firebase-tools@16.0.1 deploy --only hosting --project "$FIREBASE_PROJECT_ID" --non-interactive
+          fi

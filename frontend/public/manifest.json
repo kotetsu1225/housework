@@ -3,6 +3,7 @@
   "short_name": "家事タスク",
   "description": "家族の家事タスクを管理するアプリ",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#3b82f6",

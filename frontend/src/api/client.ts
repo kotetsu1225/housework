@@ -13,7 +13,7 @@ import type { ApiErrorResponse } from '../types/api'
 /**
  * APIのベースURL
  * - 環境変数 VITE_API_URL が設定されている場合: そのURLを使用（本番環境）
- * - 設定されていない場合: '/api' を使用（開発環境、Viteのproxyを経由）
+ * - 設定されていない場合: '/api' を使用（Firebase Hosting / 開発proxy）
  */
 const API_BASE = import.meta.env.VITE_API_URL 
   ? `${import.meta.env.VITE_API_URL}/api`
@@ -120,6 +120,8 @@ export async function apiClient<T>(
     },
     body: body ? JSON.stringify(body) : undefined,
     ...restOptions,
+    // Authenticated API responses, including errors, must never enter browser cache.
+    cache: 'no-store',
   })
 
   // レスポンスボディがない場合（204 No Content等）

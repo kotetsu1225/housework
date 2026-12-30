@@ -65,9 +65,10 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true })
       .then((clients) => {
         // 既存のウィンドウがあればフォーカス
-        const appClient = clients.find((c) => c.url.includes(self.location.origin))
+        const appClient = clients.find((c) => new URL(c.url).origin === self.location.origin)
         if (appClient) {
-          return appClient.focus()
+          // Notifications retain the established app-root destination.
+          return appClient.navigate('/').then((client) => client ? client.focus() : self.clients.openWindow('/'))
         }
         // なければ新規に開く
         return self.clients.openWindow('/')

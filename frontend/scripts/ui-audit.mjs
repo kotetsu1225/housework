@@ -73,7 +73,11 @@ const dashboard = {
 }
 
 const def = (id, name, scope, schedule, point, start, end, description = '') => ({
-  id, name, description, scheduledTimeRange: { startTime: start, endTime: end }, scope,
+  // API は Kotlin Instant.toString() の ISO8601（HH:mm だけではない）を返す。
+  id, name, description, scheduledTimeRange: {
+    startTime: new Date(`${today}T${start}:00+09:00`).toISOString(),
+    endTime: new Date(`${today}T${end}:00+09:00`).toISOString(),
+  }, scope,
   ownerMemberId: scope === 'PERSONAL' ? 'm1' : null, schedule, version: 1, isDeleted: false, point,
   createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
 })
@@ -88,10 +92,10 @@ const defs = [
 
 const completed = (i, defId, name, scope, scheduleType, assignees, point, start, end, done) => ({
   taskExecutionId: `e${i}`, taskDefinitionId: defId, name, description: null,
-  scheduledStartTime: `${today}T${start}:00Z`, scheduledEndTime: `${today}T${end}:00Z`,
+  scheduledStartTime: new Date(`${today}T${start}:00+09:00`).toISOString(), scheduledEndTime: new Date(`${today}T${end}:00+09:00`).toISOString(),
   frozenPoint: point, definitionVersion: 1, scope, scheduleType, ownerMemberId: scope === 'PERSONAL' ? 'm1' : null,
   assigneeMembers: assignees.map((a) => ({ id: a, name: members.find((m) => m.id === a).name })),
-  scheduledDate: today, completedAt: `${today}T${done}:00Z`,
+  scheduledDate: today, completedAt: new Date(`${today}T${done}:00+09:00`).toISOString(),
 })
 const completedTasks = [
   completed(1, 'd1', '朝食の片付け', 'FAMILY', 'RECURRING', ['m1'], 10, '07:30', '08:00', '08:05'),
@@ -271,6 +275,9 @@ for (const pagePath of PAGES) {
     if (!(await content.isVisible())) {
       errors.push(`期待した mock データ「${expectedContent[pagePath]}」が表示されていません`)
     }
+  }
+  if (await page.getByText(/Invalid Date/).first().isVisible()) {
+    errors.push('時刻の表示が Invalid Date です（API contract / mock の確認が必要）')
   }
   if (SHOT_DIR) {
     const name = pagePath === '/' ? 'home' : pagePath.replace(/^\//, '').replace(/\//g, '-')

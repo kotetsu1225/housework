@@ -19,14 +19,10 @@ without secret material. Mock plan tests do not establish real IAM access.
    `sslmode=verify-full&sslrootcert=/etc/housework-ca/root.crt`; the CA version
    uses the verified Supabase certificate. Runtime app uses non-owner role and
    migration uses owner; backup uses separately approved read-only dump role.
-3. Bootstrap artifact repository/API with narrowly scoped, reviewed plan first;
+3. Set `enable_artifact_registry=true` with `enable_runtime=false` in the first narrowly scoped, reviewed bootstrap plan;
    publish audited backend and backup image digests. Repository cleanup is
-   dry-run until current and rollback digests protected. Migration job runs
-   once, with owner-approved staged run, before starting API/worker. Initial
-   deployment may require separate reviewed targeted bootstrap plan because
-   registry/image/schema are prerequisites; re-plan the complete graph and
-   account for all remaining changes. Never use target to hide drift.
-4. Set `enable_runtime=true`, **keep** `enable_schedule=false`, `enable_backup_schedule=false`,
+   dry-run until current and rollback digests protected. Then set `enable_runtime=true`, `enable_http_services=false` in a separate full plan; migration job can run once after owner approval and DB rehearsal. Complete schema validation before enabling HTTP services; no target workaround required.
+4. Set `enable_http_services=true` only after migration and schema evidence, **keep** `enable_schedule=false`, `enable_backup_schedule=false`,
    `enable_push=false`, `retire_legacy_subscriber=false`. Verify API /health,
    private workers /health via permitted service route, no unauthorized
    invocation, wrong issuer/audience rejection, no unrelated-secret access,

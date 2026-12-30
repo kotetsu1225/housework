@@ -32,14 +32,14 @@ resource "google_service_account_iam_member" "api_tasks_act_as" {
 }
 
 locals {
-  scheduler_jobs = var.enable_runtime ? {
+  scheduler_jobs = var.enable_runtime && var.enable_http_services ? {
     daily-generation = { role = "scheduler", schedule = "0 6 * * *" }
     daily-incomplete = { role = "scheduler", schedule = var.incomplete_job_cron }
     tomorrow         = { role = "scheduler", schedule = "0 20 * * *" }
     reminder         = { role = "scheduler", schedule = "*/5 * * * *" }
     outbox-relay     = { role = "relay", schedule = "* * * * *" }
   } : {}
-  service_invokers = var.enable_runtime ? {
+  service_invokers = var.enable_runtime && var.enable_http_services ? {
     schedule = { role = "scheduler", account = "schedule-invoke" }
     fallback = { role = "relay", account = "schedule-invoke" }
     tasks    = { role = "relay", account = "tasks-invoke" }
@@ -48,7 +48,7 @@ locals {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "api_public" {
-  count    = var.enable_runtime ? 1 : 0
+  count    = var.enable_runtime && var.enable_http_services ? 1 : 0
   name     = google_cloud_run_v2_service.api["api"].name
   location = var.region
   role     = "roles/run.invoker"

@@ -18,8 +18,8 @@ locals {
     "iam.googleapis.com",
     "cloudresourcemanager.googleapis.com",
     "billingbudgets.googleapis.com",
-    ], var.enable_runtime ? [
-    "run.googleapis.com", "artifactregistry.googleapis.com",
+    ], var.enable_artifact_registry || var.enable_runtime ? ["artifactregistry.googleapis.com"] : [], var.enable_runtime ? [
+    "run.googleapis.com",
     "secretmanager.googleapis.com", "cloudscheduler.googleapis.com",
     "cloudtasks.googleapis.com", "monitoring.googleapis.com",
     "logging.googleapis.com", "storage.googleapis.com", "iamcredentials.googleapis.com",

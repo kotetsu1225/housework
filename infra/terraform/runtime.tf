@@ -1,5 +1,5 @@
 locals {
-  runtime_services = var.enable_runtime ? {
+  runtime_services = var.enable_runtime && var.enable_http_services ? {
     api       = { mode = "api", role = "", max = 2, concurrency = 4, timeout = "55s", app_pool = "3" }
     scheduler = { mode = "worker", role = "scheduler", max = 1, concurrency = 1, timeout = "180s", app_pool = "1" }
     relay     = { mode = "worker", role = "relay", max = 1, concurrency = 1, timeout = "55s", app_pool = "1" }
@@ -24,8 +24,12 @@ resource "terraform_data" "runtime_guard" {
   count = 1
   lifecycle {
     precondition {
-      condition     = var.enable_runtime || (!var.enable_schedule && !var.enable_backup_schedule && !var.enable_push && !var.retire_legacy_subscriber)
+      condition     = var.enable_runtime || (!var.enable_http_services && !var.enable_schedule && !var.enable_backup_schedule && !var.enable_push && !var.retire_legacy_subscriber)
       error_message = "Cannot switch push, schedules, or retire legacy IAM without runtime topology."
+    }
+    precondition {
+      condition     = var.enable_http_services || (!var.enable_schedule && !var.enable_push && !var.retire_legacy_subscriber)
+      error_message = "Migrate and validate before enabling HTTP services and their callers."
     }
     precondition {
       condition     = !var.retire_legacy_subscriber || var.enable_push
@@ -62,7 +66,7 @@ resource "google_secret_manager_secret_iam_member" "runtime" {
 }
 
 resource "google_artifact_registry_repository" "backend" {
-  count                  = var.enable_runtime ? 1 : 0
+  count                  = var.enable_runtime || var.enable_artifact_registry ? 1 : 0
   location               = var.region
   repository_id          = "housework"
   format                 = "DOCKER"

@@ -4,5 +4,24 @@ billing_account = "000000-000000-000000"
 
 # 既定値を変えるときだけ書く
 # region          = "asia-northeast1"
-# budget_amount   = 1000
+# budget_amount   = 500
 # budget_currency = "JPY"
+
+
+# #124 phase gates: DO NOT change until approved real plan.
+# enable_artifact_registry = false
+# enable_runtime = false
+# enable_http_services = false
+# enable_schedule = false
+# enable_backup_schedule = false
+# enable_push = false
+# retire_legacy_subscriber = false
+# environment = "staging"
+# backend_image = "asia-northeast1-docker.pkg.dev/<project>/housework/backend@sha256:<digest>"
+# backup_image = "asia-northeast1-docker.pkg.dev/<project>/housework/backup@sha256:<digest>"
+# backup_bucket_name = "<unique-private-backup-bucket>"
+# db_backend_connection_limit = 0 # Replace with #123 measured effective limit, zero blocks runtime.
+# mail_provider = "logging" # staging only; production requires confirmed no-incremental-cost provider.
+# alert_channel_ids = [] # verified existing channels, no email addresses.
+# secret_refs = { JWT_SECRET = { secret_id = "<secret-ID>", version = "1" } }
+# Register *every* required secret referenced in runtime.tf separately; never insert secret bodies.

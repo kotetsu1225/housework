@@ -40,6 +40,7 @@ variables {
   billing_account             = "000000-000000-000000"
   db_backend_connection_limit = 40
   enable_runtime              = true
+  enable_http_services        = true
   backend_image               = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   backup_image                = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backup@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   backup_bucket_name          = "housework-synthetic-test-backup"
@@ -170,4 +171,22 @@ run "reject_missing_connection_measurement" {
     db_backend_connection_limit = 0
   }
   expect_failures = [terraform_data.runtime_guard[0]]
+}
+
+
+run "pre_migration_phase" {
+  command = plan
+  variables {
+    enable_http_services = false
+  }
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service.runtime) == 0 &&
+      length(google_cloud_run_v2_service.api) == 0 &&
+      length(google_cloud_scheduler_job.runtime) == 0 &&
+      length(google_cloud_run_v2_job.migrate) == 1 &&
+      google_cloud_scheduler_job.backup[0].paused
+    )
+    error_message = "Migration job can be created and executed before HTTP rollout."
+  }
 }

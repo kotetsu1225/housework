@@ -109,3 +109,15 @@ variable "enable_backup_schedule" {
   type        = bool
   default     = false
 }
+
+variable "enable_artifact_registry" {
+  description = "Bootstrap approved registry before publishing images; runtime also retains it."
+  type        = bool
+  default     = false
+}
+
+variable "enable_http_services" {
+  description = "Deploy API and workers only after migration Job successful and schema validated."
+  type        = bool
+  default     = false
+}

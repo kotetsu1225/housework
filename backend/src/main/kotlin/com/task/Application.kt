@@ -187,6 +187,7 @@ internal fun Application.startHttpRuntime(runtime: RuntimeSettings, components: 
 
         if (runtime.servesApi) {
             install(Resources)
+            configurePublicApiCachePolicy()
             configurePublicCors()
             configureJwtAuth(components.jwtConfig(this))
             if (runtime.mode == RuntimeMode.API) components.prepareApiShutdown(this, cleanup)
@@ -205,6 +206,17 @@ internal fun Application.startHttpRuntime(runtime: RuntimeSettings, components: 
     } catch (failure: Throwable) {
         cleanup.close()
         throw failure
+    }
+}
+
+/** The public API may be reached through Hosting CDN or directly via run.app.
+ * Set the policy before CORS/auth/routing so preflight, 401, 404 and errors also cannot cache.
+ */
+private fun Application.configurePublicApiCachePolicy() {
+    intercept(ApplicationCallPipeline.Setup) {
+        // Cover the whole public service: encoded paths, unknown routes and errors cannot
+        // bypass the policy through path normalization.
+        call.response.headers.append(HttpHeaders.CacheControl, "private, no-store")
     }
 }
 

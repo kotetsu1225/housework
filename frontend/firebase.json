@@ -1,0 +1,33 @@
+{
+  "hosting": {
+    "public": "dist",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      {
+        "source": "/api{,/**}",
+        "run": {
+          "serviceId": "housework-api",
+          "region": "asia-northeast1"
+        }
+      },
+      {
+        "source": "!/@(internal|assets){,/**}",
+        "destination": "/index.html"
+      }
+    ],
+    "headers": [
+      {
+        "source": "/api{,/**}",
+        "headers": [{"key": "Cache-Control", "value": "private, no-store"}]
+      },
+      {
+        "source": "!/@(api|assets){,/**}",
+        "headers": [{"key": "Cache-Control", "value": "no-cache, must-revalidate"}]
+      },
+      {
+        "regex": "/assets/[^/]+-[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9]+",
+        "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}]
+      }
+    ]
+  }
+}

@@ -8,9 +8,15 @@ import com.task.presentation.WorkerEndpoint
 import com.task.presentation.WorkerHandler
 import com.task.presentation.unavailableWorkerHandler
 import io.ktor.client.request.get
+import io.ktor.client.request.options
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
+import io.ktor.server.routing.routing
+import io.ktor.server.routing.get
 import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.config.MapApplicationConfig
+import io.ktor.server.application.call
 import io.ktor.server.response.respond
 import io.ktor.server.testing.testApplication
 import org.junit.jupiter.api.Assertions.*
@@ -75,6 +81,47 @@ class ApplicationRuntimeTest {
     }
 
     @Test
+    fun `public API never caches even auth failure missing path conflict or CORS preflight`() = testApplication {
+        environment { config = MapApplicationConfig() }
+        application {
+            startHttpRuntime(RuntimeSettings(RuntimeMode.API, null, 8080), components(Counters()))
+            routing {
+                get("/api/cache-contract-ok") { call.respond(HttpStatusCode.OK) }
+                get("/api/cache-contract-conflict") { call.respond(HttpStatusCode.Conflict) }
+            }
+        }
+        val expected = "private, no-store"
+        val responses = listOf(
+            client.get("/api/member") to HttpStatusCode.Unauthorized,
+            client.get("/api/internal") to HttpStatusCode.NotFound,
+            client.get("/api") to HttpStatusCode.NotFound,
+            client.get("/api/cache-contract-ok") to HttpStatusCode.OK,
+            client.get("/api/cache-contract-conflict") to HttpStatusCode.Conflict,
+        )
+        for ((response, status) in responses) {
+            assertEquals(status, response.status)
+            assertEquals(expected, response.headers[HttpHeaders.CacheControl])
+        }
+        val preflight = client.options("/api/member") {
+            header(HttpHeaders.Origin, "http://localhost:3000")
+            header(HttpHeaders.AccessControlRequestMethod, "GET")
+            header(HttpHeaders.AccessControlRequestHeaders, "Authorization, Content-Type")
+        }
+        assertEquals(HttpStatusCode.OK, preflight.status)
+        assertEquals(expected, preflight.headers[HttpHeaders.CacheControl])
+        assertEquals("http://localhost:3000", preflight.headers[HttpHeaders.AccessControlAllowOrigin])
+        val invalidOrigin = client.options("/api/member") {
+            header(HttpHeaders.Origin, "https://untrusted.invalid")
+            header(HttpHeaders.AccessControlRequestMethod, "GET")
+        }
+        assertEquals(HttpStatusCode.Forbidden, invalidOrigin.status)
+        assertEquals(expected, invalidOrigin.headers[HttpHeaders.CacheControl])
+        assertNull(invalidOrigin.headers[HttpHeaders.AccessControlAllowOrigin])
+        assertEquals(expected, client.get("/health").headers[HttpHeaders.CacheControl])
+        assertEquals(expected, client.get("/apiary").headers[HttpHeaders.CacheControl])
+    }
+
+    @Test
     fun `each worker registers only its allowed HTTP paths and no customer API or loops`() {
         for (role in WorkerRole.entries) {
             val counts = Counters()
@@ -87,7 +134,9 @@ class ApplicationRuntimeTest {
                 environment { config = MapApplicationConfig() }
                 application { startHttpRuntime(RuntimeSettings(RuntimeMode.WORKER, role, 8080), components(counts, handler)) }
                 assertEquals(HttpStatusCode.OK, client.get("/health").status)
-                assertEquals(HttpStatusCode.NotFound, client.get("/api/member").status)
+                val missingApi = client.get("/api/member")
+                assertEquals(HttpStatusCode.NotFound, missingApi.status)
+                assertNull(missingApi.headers[HttpHeaders.CacheControl])
                 assertEquals(HttpStatusCode.NotFound, client.post("/api/auth/login").status)
                 for (endpoint in WorkerEndpoint.entries) {
                     val expected = if (endpoint.role == role) HttpStatusCode.Accepted else HttpStatusCode.NotFound

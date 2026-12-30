@@ -10,6 +10,7 @@ import org.jooq.exception.DataAccessException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.UUID
@@ -21,6 +22,7 @@ import java.util.UUID
  * - housework_app は tenants に INSERT / UPDATE / DELETE できない(権限ごと剥奪)
  * - テナント未設定では 3 テーブルともエラー(fail-closed)
  */
+@Tag("integration")
 class NonRlsTablesTenantTest {
 
     @AfterEach

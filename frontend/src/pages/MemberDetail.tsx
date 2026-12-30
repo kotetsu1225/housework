@@ -19,7 +19,7 @@ import { CompletedTaskCard } from '../components/dashboard'
 import { useMembers, useCompletedTasks } from '../hooks'
 import { isParentRole, formatTimeFromISO, toISODateString } from '../utils'
 import { getRoleLabel } from '../constants'
-import { getRankingMedal, calculateMemberRank } from './Members'
+import { getRankingMedal, calculateMemberRank } from '../utils/memberRanking'
 import type { CompletedTaskDto } from '../api/completedTasks'
 import type { Member } from '../types'
 

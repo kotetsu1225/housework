@@ -10,6 +10,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.OffsetDateTime
 
@@ -19,6 +20,7 @@ import java.time.OffsetDateTime
  * - DELETED のテナントは block に渡されない
  * - Summary.toLogMessage() に taskName・成功/失敗数・失敗したテナントの ID が含まれる
  */
+@Tag("integration")
 class TenantBatchRunnerTest {
 
     private val runner = TenantBatchRunner(

@@ -20,6 +20,7 @@ import com.task.support.TestFixtures
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
@@ -30,6 +31,7 @@ import java.util.UUID
  * #47 の受け入れ条件「開始(snapshot 作成)・担当者変更・完了の各操作後、3 テーブルすべての行に正しい tenant_id が入っている」
  * を実 DB で確かめる。すべて tenant スコープのトランザクション(RLS の WITH CHECK も効く)で操作する。
  */
+@Tag("integration")
 class TaskExecutionRepositoryTenantTest {
 
     private val executionRepository = TaskExecutionRepositoryImpl()

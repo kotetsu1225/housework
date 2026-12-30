@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
@@ -37,6 +38,7 @@ import java.time.temporal.ChronoUnit
  * [DashboardQueryServiceImpl] / [GetCompletedTasksUseCaseImpl] は本来Guiceで組み立てるが、
  * このテストでは #40 と同じ方式(手組み立て)でtenantスコープの検証に専念する。
  */
+@Tag("integration")
 class QueryTenantScopeTest {
 
     private val database = Database(PostgresTestDatabase.appDataSource)

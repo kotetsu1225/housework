@@ -24,6 +24,7 @@ import com.task.usecase.task.service.TaskGenerationServiceImpl
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
@@ -38,6 +39,7 @@ import java.util.UUID
  * - HTTP相当(UseCaseを直接呼ぶ)では呼び出し元テナントの分だけが生成される
  * - 同じ日付で複数回実行しても冪等(重複生成されない)
  */
+@Tag("integration")
 class GenerateDailyExecutionsTenantTest {
 
     private val database = Database(PostgresTestDatabase.appDataSource)

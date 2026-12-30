@@ -93,3 +93,19 @@ variable "alert_channel_ids" {
   type        = list(string)
   default     = []
 }
+
+variable "db_backend_connection_limit" {
+  description = "Measured effective backend connection ceiling from #123, after platform reservations (not pooler client limit)"
+  type        = number
+  default     = 0
+  validation {
+    condition     = var.db_backend_connection_limit >= 0 && floor(var.db_backend_connection_limit) == var.db_backend_connection_limit
+    error_message = "Use a non-negative integer; zero blocks enabled deployment."
+  }
+}
+
+variable "enable_backup_schedule" {
+  description = "Enable only after runner image, encryption/upload and actual restore evidence"
+  type        = bool
+  default     = false
+}

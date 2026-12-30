@@ -26,7 +26,7 @@ without secret material. Mock plan tests do not establish real IAM access.
    deployment may require separate reviewed targeted bootstrap plan because
    registry/image/schema are prerequisites; re-plan the complete graph and
    account for all remaining changes. Never use target to hide drift.
-4. Set `enable_runtime=true`, **keep** `enable_schedule=false`,
+4. Set `enable_runtime=true`, **keep** `enable_schedule=false`, `enable_backup_schedule=false`,
    `enable_push=false`, `retire_legacy_subscriber=false`. Verify API /health,
    private workers /health via permitted service route, no unauthorized
    invocation, wrong issuer/audience rejection, no unrelated-secret access,
@@ -41,7 +41,7 @@ without secret material. Mock plan tests do not establish real IAM access.
    prior state address. Do not delete topic or subscription. Enable schedules
    only after callback and idempotency evidence; inspect retry and 1-min
    fallback; pause immediately upon repeated errors, but retain data and queue.
-6. Repeat plan: zero drift. Restore test encrypted backup from independent
+6. Verify a manual backup and restore before separately enabling `enable_backup_schedule=true`. Repeat plan: zero drift. Restore test encrypted backup from independent
    operator credentials, document object age/restore time. Production separate
    approval, no destructive action or actual deploy in this PR.
 
@@ -65,11 +65,11 @@ error log and backup Job error log alerts require real failure injection.
 **Additional structured metrics are a deployment gate**, not claimed complete:
 relay logs must emit numeric `jsonPayload.metric` / `jsonPayload.value`
 for `outbox_failed` and `outbox_pending_oldest_seconds`, backup image emits
-`db_size_bytes`, runtime measures `db_connection_utilization_ratio`. No
+`db_size_bytes`, relay measures `db_connection_utilization_ratio` against separately verified effective DB backend ceiling; Supavisor client quota is independently checked. The numeric limit is required before runtime plan. No
 tenant ID, payload, personal info, SQL, or password. Backup age >24h must
 be measured by actual successful encrypted object/manifest timestamp; Scheduler
 API success does not prove backup. Validate producer and every filter in
-staging, add absence alert on successful manifest and check retention and
+staging, verify PromQL absence/zero-count alert on successful manifest and check retention and
 egress. Monitor Supabase organization usage (DB >=350MB, egress >=3.5GB),
 rollout connection peak and latency, outbox commit-to-publish p95 15s.
 If >70% connections or 800 JPY aggregate projected, alert owner and investigate;
@@ -88,3 +88,12 @@ drain/reconcile tasks/events and avoid simultaneous active writers. Re-deploy
 known previous digest and retain old DB/backup until validated recovery.
 A schema rollback is not implied by Terraform revert. Never destroy remote
 state, bucket, subscriptions, or secrets to rollback.
+
+
+Pricing recheck: [Google Observability pricing](https://cloud.google.com/products/observability/pricing)
+announces metric alert-policy charges from 2027-09-01 ($0.35 per metric
+reference/month plus result-point charges). Rebudget before that date: six
+metric policy references alone cost $2.10 (~370 JPY at ADR FX/tax buffer);
+log-match policies currently excluded from this future metric-reference charge.
+Keep single-Housework project resource filters and 5-minute backup query,
+no per-tenant metric cardinality.

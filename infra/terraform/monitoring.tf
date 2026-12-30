@@ -47,6 +47,10 @@ locals {
       display = "Backup execution failure"
       filter  = "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"housework-backup\" AND severity>=ERROR"
     }
+    telemetry_error = {
+      display = "Relay aggregate monitoring failed"
+      filter  = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"housework-relay\" AND jsonPayload.metric=\"outbox_monitor_error\" AND jsonPayload.value=1"
+    }
     outbox_failed = {
       display = "Outbox failed rows"
       filter  = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"housework-relay\" AND jsonPayload.metric=\"outbox_failed\" AND jsonPayload.value>0"
@@ -106,4 +110,36 @@ resource "google_monitoring_alert_policy" "logs" {
     auto_close = "1800s"
   }
   depends_on = [google_project_service.this]
+}
+
+# Success is emitted only after encrypted archive + manifest creation, never on
+# Scheduler HTTP accepted or mere pg_dump exit. No per-object/tenant labels.
+resource "google_logging_metric" "backup_success" {
+  count       = var.enable_runtime ? 1 : 0
+  name        = "housework_backup_success"
+  description = "Count completed encrypted backup manifests"
+  filter      = "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"housework-backup\" AND jsonPayload.metric=\"backup_success\" AND jsonPayload.value=1"
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+  depends_on = [google_project_service.this]
+}
+
+resource "google_monitoring_alert_policy" "backup_age" {
+  count                 = var.enable_runtime ? 1 : 0
+  display_name          = "Housework no successful backup manifest in 24h"
+  combiner              = "OR"
+  enabled               = var.enable_backup_schedule
+  notification_channels = var.alert_channel_ids
+  conditions {
+    display_name = "Missing backup success 24h"
+    condition_prometheus_query_language {
+      query                     = "sum(sum_over_time(logging_googleapis_com:user_housework_backup_success{monitored_resource=\"cloud_run_job\",job_name=\"housework-backup\"}[24h])) == 0 or absent_over_time(logging_googleapis_com:user_housework_backup_success{monitored_resource=\"cloud_run_job\",job_name=\"housework-backup\"}[24h])"
+      evaluation_interval       = "300s"
+      duration                  = "300s"
+      disable_metric_validation = true
+    }
+  }
+  depends_on = [google_logging_metric.backup_success]
 }

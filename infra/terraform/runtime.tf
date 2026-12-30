@@ -21,18 +21,26 @@ locals {
 }
 
 resource "terraform_data" "runtime_guard" {
-  count = var.enable_runtime ? 1 : 0
+  count = 1
   lifecycle {
     precondition {
-      condition     = var.region == "asia-northeast1" && var.backend_image != "" && var.backup_image != "" && var.backup_bucket_name != ""
+      condition     = var.enable_runtime || (!var.enable_schedule && !var.enable_backup_schedule && !var.enable_push && !var.retire_legacy_subscriber)
+      error_message = "Cannot switch push, schedules, or retire legacy IAM without runtime topology."
+    }
+    precondition {
+      condition     = !var.retire_legacy_subscriber || var.enable_push
+      error_message = "Do not retire legacy pull before switching and verifying push."
+    }
+    precondition {
+      condition     = !var.enable_runtime || (var.region == "asia-northeast1" && var.backend_image != "" && var.backup_image != "" && var.backup_bucket_name != "" && var.db_backend_connection_limit > 0)
       error_message = "Tokyo, immutable images and audited backup configuration are required."
     }
     precondition {
-      condition     = alltrue([for k in setunion(values(local.account_secrets)...) : contains(keys(var.secret_refs), k)])
+      condition     = !var.enable_runtime || alltrue([for k in setunion(values(local.account_secrets)...) : contains(keys(var.secret_refs), k)])
       error_message = "Missing secret references; register versions outside Terraform."
     }
     precondition {
-      condition     = var.environment != "production" || (var.mail_provider != "logging" && length(var.alert_channel_ids) > 0)
+      condition     = !var.enable_runtime || var.environment != "production" || (var.mail_provider != "logging" && length(var.alert_channel_ids) > 0)
       error_message = "Production requires functioning mail and verified alert channels."
     }
   }
@@ -111,7 +119,7 @@ resource "google_cloud_run_v2_service" "runtime" {
           DB_APP_MAX_POOL_SIZE   = each.value.app_pool
           }, each.value.role != "" ? { APP_WORKER_ROLE = each.value.role } : {},
           contains(["api", "scheduler"], each.key) ? { MAIL_PROVIDER = var.mail_provider, SMTP_HOST = var.smtp_host, SMTP_PORT = "587", SMTP_USE_STARTTLS = "true", SMTP_STARTTLS_REQUIRED = "true" } : {},
-        each.key == "relay" ? { PUBSUB_ENABLED = "true", PUBSUB_PROJECT_ID = var.project_id } : {})
+        each.key == "relay" ? { PUBSUB_ENABLED = "true", PUBSUB_PROJECT_ID = var.project_id, DB_BACKEND_CONNECTION_LIMIT = tostring(var.db_backend_connection_limit) } : {})
         content {
           name  = env.key
           value = env.value
@@ -183,7 +191,7 @@ resource "google_cloud_run_v2_service" "api" {
           DB_APP_MAX_POOL_SIZE   = each.value.app_pool
           }, each.value.role != "" ? { APP_WORKER_ROLE = each.value.role } : {},
           contains(["api", "scheduler"], each.key) ? { MAIL_PROVIDER = var.mail_provider, SMTP_HOST = var.smtp_host, SMTP_PORT = "587", SMTP_USE_STARTTLS = "true", SMTP_STARTTLS_REQUIRED = "true" } : {},
-          each.key == "relay" ? { PUBSUB_ENABLED = "true", PUBSUB_PROJECT_ID = var.project_id } : {},
+          each.key == "relay" ? { PUBSUB_ENABLED = "true", PUBSUB_PROJECT_ID = var.project_id, DB_BACKEND_CONNECTION_LIMIT = tostring(var.db_backend_connection_limit) } : {},
           each.key == "api" ? {
             OUTBOX_TASK_QUEUE         = "projects/${var.project_id}/locations/${var.region}/queues/housework-outbox-relay"
             OUTBOX_RELAY_URI          = google_cloud_run_v2_service.runtime["relay"].uri

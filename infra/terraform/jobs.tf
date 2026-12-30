@@ -228,7 +228,7 @@ resource "google_cloud_scheduler_job" "backup" {
   region           = var.region
   schedule         = "0 3 * * *"
   time_zone        = "Asia/Tokyo"
-  paused           = !var.enable_schedule
+  paused           = !var.enable_backup_schedule
   attempt_deadline = "180s"
   retry_config { retry_count = 1 }
   http_target {

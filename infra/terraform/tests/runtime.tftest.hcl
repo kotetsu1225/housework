@@ -36,12 +36,13 @@ override_data {
 }
 
 variables {
-  project_id         = "housework-synthetic-test"
-  billing_account    = "000000-000000-000000"
-  enable_runtime     = true
-  backend_image      = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  backup_image       = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backup@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-  backup_bucket_name = "housework-synthetic-test-backup"
+  project_id                  = "housework-synthetic-test"
+  billing_account             = "000000-000000-000000"
+  db_backend_connection_limit = 40
+  enable_runtime              = true
+  backend_image               = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  backup_image                = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backup@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  backup_bucket_name          = "housework-synthetic-test-backup"
   secret_refs = {
     JDBC_DATABASE_URL            = { secret_id = "jdbc", version = "1" }
     PGUSER                       = { secret_id = "owner-user", version = "1" }
@@ -149,4 +150,21 @@ run "verified_push_switch" {
     )
     error_message = "In-place push with root OIDC audience and preserved delivery policy."
   }
+}
+
+
+run "reject_destructive_legacy_switch" {
+  command = plan
+  variables {
+    retire_legacy_subscriber = true
+    enable_push              = false
+  }
+  expect_failures = [terraform_data.runtime_guard[0]]
+}
+run "reject_missing_connection_measurement" {
+  command = plan
+  variables {
+    db_backend_connection_limit = 0
+  }
+  expect_failures = [terraform_data.runtime_guard[0]]
 }

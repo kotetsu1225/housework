@@ -1,5 +1,7 @@
 # RDB ER図
 
+> このER図はマルチテナント化完了時点（V24）のスナップショット。現在のリリースでは所有者承認済みV25（通知ledger）も適用する。追加テーブルの定義と配信契約は [scheduled-jobs](runbook/scheduled-jobs.md) および V25 SQL を正とする。
+
 V1〜V24マイグレーション適用後の最終スキーマ。マルチテナント化(V20〜V24、issue #34)により、`tenants`テーブルと全10テーブルの`tenant_id`列、PostgreSQLのRow Level Security(RLS)によるテナント分離が導入されている（詳細は本ドキュメント末尾の「Row Level Security (RLS) によるテナント分離」を参照）。
 
 ## 概要
@@ -457,7 +459,7 @@ Web Push通知の購読情報。インフラ層の関心事。
 | V23 | 10テーブルの`tenant_id`をNOT NULL化し、`tenants(id)`へのFK制約を追加 |
 | V24 | outbox・completed_domain_events・tenantsにRLS適用、`housework_app`からtenantsへのINSERT/UPDATE/DELETE権限を剥奪 |
 
-V25以降は別機能のために予約されている。
+V24時点ではV25以降を別機能のために予約していた。現在はV25を通知ledger（#121）に割り当て済みで、未適用shopping等はV26以降を予約する。
 
 ---
 

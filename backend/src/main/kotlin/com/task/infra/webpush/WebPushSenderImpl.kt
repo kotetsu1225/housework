@@ -2,6 +2,8 @@ package com.task.infra.webpush
 
 import com.google.inject.Inject
 import nl.martijndwars.webpush.Notification
+import nl.martijndwars.webpush.Encoding
+import java.util.concurrent.TimeUnit
 import nl.martijndwars.webpush.PushService
 import org.slf4j.LoggerFactory
 import org.bouncycastle.jce.provider.BouncyCastleProvider
@@ -39,27 +41,33 @@ class WebPushSenderImpl @Inject constructor(
                 input.pushSubscription.authKey,
                 payload.toByteArray()
             )
-            val response = pushService.send(notification)
+            // Same AESGCM encoding as PushService.send; bound external call duration.
+            val pending = pushService.sendAsync(notification, Encoding.AESGCM)
+            val response = try {
+                pending.get(10, TimeUnit.SECONDS)
+            } finally {
+                if (!pending.isDone) pending.cancel(true)
+            }
             val statusCode = response.statusLine.statusCode
 
             when (statusCode) {
                 201 -> {
-                    logger.debug("Push送信成功: ${input.pushSubscription.endpoint}")
+                    logger.debug("Push送信成功: subscriptionId=${input.pushSubscription.id}")
                     WebPushSender.SendResult.Success
                 }
                 410 -> {
                     // 購読が期限切れ or ユーザー許可取り消し
-                    logger.info("購読が無効化 (410 Gone): ${input.pushSubscription.endpoint}")
+                    logger.info("購読が無効化 (410 Gone): subscriptionId=${input.pushSubscription.id}")
                     WebPushSender.SendResult.SubscriptionExpired
                 }
                 else -> {
-                    logger.warn("Push送信失敗 ($statusCode): ${input.pushSubscription.endpoint}")
-                    WebPushSender.SendResult.Failed(statusCode, response.statusLine.reasonPhrase)
+                    logger.warn("Push送信失敗 ($statusCode): subscriptionId=${input.pushSubscription.id}")
+                    WebPushSender.SendResult.Failed(statusCode, "Push HTTP $statusCode")
                 }
             }
         } catch (e: Exception) {
-            logger.error("Push送信中に例外発生: ${input.pushSubscription.endpoint}", e)
-            WebPushSender.SendResult.Failed(-1, e.message ?: "Unknown error")
+            logger.error("Push送信中に例外発生: subscriptionId={}, error={}", input.pushSubscription.id, e.javaClass.simpleName)
+            WebPushSender.SendResult.Failed(-1, e.javaClass.simpleName)
         }
 
     }

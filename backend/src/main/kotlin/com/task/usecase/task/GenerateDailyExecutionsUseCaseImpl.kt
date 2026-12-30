@@ -12,6 +12,13 @@ class GenerateDailyExecutionsUseCaseImpl @Inject constructor(
         // 1テナント分だけをtenantスコープのtransactionで生成する(issue #57)。
         // RLSにより、このsessionではinput.tenantId自身の定義しか見えない/書けない。
         return database.withTransaction(input.tenantId) { session ->
+            // check-then-insertの既存日次生成を同tenant・同日単位に直列化する。
+            // 手動CreateTaskExecutionの複数実行を禁止するUNIQUEは追加しない。
+            val locked = session.fetchOne(
+                "select pg_try_advisory_xact_lock(hashtextextended(?, 0))",
+                "daily-generation:${input.tenantId.value}:${input.targetDate}",
+            )?.get(0, Boolean::class.java) == true
+            check(locked) { "Daily generation already running; retry" }
             val generatedExecutions = taskGenerationService.generateDailyTaskExecution(
                 input.targetDate,
                 session

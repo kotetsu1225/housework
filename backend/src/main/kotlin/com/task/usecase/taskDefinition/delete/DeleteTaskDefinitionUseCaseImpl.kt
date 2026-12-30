@@ -6,6 +6,10 @@ import com.task.domain.task.service.TaskDefinitionAuthService
 import com.task.domain.taskDefinition.TaskDefinitionRepository
 import com.task.domain.taskDefinition.event.TaskDefinitionDeleted
 import com.task.infra.database.Database
+import com.task.infra.cloudtasks.OutboxWakeupEnqueuer
+import com.task.infra.cloudtasks.NoopOutboxWakeupEnqueuer
+import org.slf4j.LoggerFactory
+import java.util.UUID
 import com.task.infra.outbox.DomainEventSerializer
 import com.task.infra.outbox.OutboxRecord
 import com.task.infra.outbox.OutboxRepository
@@ -16,10 +20,14 @@ class DeleteTaskDefinitionUseCaseImpl @Inject constructor(
     private val taskDefinitionRepository: TaskDefinitionRepository,
     private val authorizationService: TaskDefinitionAuthService,
     private val outboxRepository: OutboxRepository,
+    private val wakeupEnqueuer: OutboxWakeupEnqueuer = NoopOutboxWakeupEnqueuer,
 ) : DeleteTaskDefinitionUseCase {
 
+    private val logger = LoggerFactory.getLogger(this::class.java)
+
     override fun execute(input: DeleteTaskDefinitionUseCase.Input): DeleteTaskDefinitionUseCase.Output {
-        return database.withTransaction(input.tenantId) { session ->
+        val committedEvents = mutableListOf<UUID>()
+        val output = database.withTransaction(input.tenantId) { session ->
             val targetTaskDefinition = taskDefinitionRepository.findById(input.id, session)
                 ?: throw IllegalArgumentException("TaskDefinition with id ${input.id.value} が見つかりませんでした。")
 
@@ -39,6 +47,7 @@ class DeleteTaskDefinitionUseCaseImpl @Inject constructor(
                         payload = DomainEventSerializer.serialize(event)
                     )
                     outboxRepository.save(outboxRecord, session)
+                    committedEvents.add(DomainEventSerializer.extractEventId(outboxRecord.payload))
                 }
             }
             deletedTaskDefinition.clearDomainEvents()
@@ -54,5 +63,15 @@ class DeleteTaskDefinitionUseCaseImpl @Inject constructor(
                 version = deletedTaskDefinition.version,
             )
         }
+        // withTransaction has returned only after COMMIT. No network call on rollback.
+        // Preserve already committed API success even if wakeup fails; fallback scans PENDING.
+        for (eventId in committedEvents) {
+            try {
+                wakeupEnqueuer.enqueue(eventId)
+            } catch (e: Exception) {
+                logger.warn("Outbox wakeup failed for eventId={}: {}", eventId, e.javaClass.simpleName)
+            }
+        }
+        return output
     }
 }

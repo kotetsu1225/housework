@@ -1,0 +1,36 @@
+name: Cutover tools CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - feature/housework-final
+
+permissions:
+  contents: read
+
+jobs:
+  offline-cutover-tests:
+    name: Offline cutover gate and probe tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify evidence gate and staging probe (fake transport; no live requests)
+        run: python3 -m unittest discover -s backend/scripts/cutover -p 'test_*.py' -v
+      - name: Verify blank operator evidence fails closed
+        shell: bash
+        run: |
+          python3 -m json.tool backend/scripts/cutover/evidence-template.json >/dev/null
+          for phase in preflight frozen pre_dns post_switch; do
+            if python3 backend/scripts/cutover/check_gate.py --phase "$phase" backend/scripts/cutover/evidence-template.json >/tmp/cutover-template-stdout 2>/tmp/cutover-template-stderr; then
+              echo "Blank evidence unexpectedly passed: $phase"
+              exit 1
+            else
+              status=$?
+              test "$status" -eq 1
+            fi
+          done

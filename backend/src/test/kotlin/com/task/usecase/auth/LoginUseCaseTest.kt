@@ -17,6 +17,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
@@ -27,6 +28,7 @@ import java.util.UUID
  * - email が存在しない場合とパスワード不一致の場合で同じメッセージになる
  * - tenant が ACTIVE でない場合も同じメッセージで失敗する
  */
+@Tag("integration")
 class LoginUseCaseTest {
 
     private val passwordHasher = BCryptPasswordHasher()

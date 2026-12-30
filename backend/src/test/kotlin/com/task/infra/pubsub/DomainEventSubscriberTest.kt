@@ -110,6 +110,41 @@ class DomainEventSubscriberTest {
     }
 
     @Test
+    fun `既に処理済みのeventはACKする`() {
+        val processor = FakeOutboxEventProcessor(dummyHandler) { _, _, _, _ ->
+            OutboxEventProcessor.Result.AlreadyProcessed
+        }
+        val subscriber = DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor)
+        val consumer = FakeAckReplyConsumer()
+
+        subscriber.handleMessage(buildMessage(), consumer)
+
+        assertTrue(consumer.acked)
+        assertFalse(consumer.nacked)
+        assertEquals(1, processor.callCount)
+    }
+
+    @Test
+    fun `eventIdまたはtenantIdが不正、eventTypeが欠落したmessageは処理に渡さない`() {
+        val processor = FakeOutboxEventProcessor(dummyHandler) { _, _, _, _ -> OutboxEventProcessor.Result.Processed }
+        val subscriber = DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor)
+        val invalidMessages = listOf(
+            buildMessage().toBuilder().removeAttributes(OutboxMessageAttributes.EVENT_ID).build(),
+            buildMessage().toBuilder().putAttributes(OutboxMessageAttributes.EVENT_ID, "not-a-uuid").build(),
+            buildMessage().toBuilder().putAttributes(OutboxMessageAttributes.TENANT_ID, "not-a-uuid").build(),
+            buildMessage(eventType = null),
+        )
+        invalidMessages.forEach { message ->
+            val consumer = FakeAckReplyConsumer()
+            subscriber.handleMessage(message, consumer)
+            assertTrue(consumer.nacked)
+            assertFalse(consumer.acked)
+        }
+
+        assertEquals(0, processor.callCount)
+    }
+
+    @Test
     fun `tenantId属性が無いとnackしprocessorは呼ばれない`() {
         val processor = FakeOutboxEventProcessor(dummyHandler) { _, _, _, _ -> OutboxEventProcessor.Result.Processed }
         val subscriber = DomainEventSubscriber(pubSubConfig, pubSubClientFactory, processor)

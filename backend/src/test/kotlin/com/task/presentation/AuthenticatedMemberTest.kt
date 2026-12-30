@@ -38,18 +38,20 @@ class AuthenticatedMemberTest {
     private fun createToken(
         subject: String? = UUID.randomUUID().toString(),
         tenantId: String? = UUID.randomUUID().toString(),
+        expiresAt: Date = Date(System.currentTimeMillis() + 60_000L),
+        signingSecret: String = config.secret,
     ): String {
         var builder = JWT.create()
             .withAudience(config.audience)
             .withIssuer(config.issuer)
-            .withExpiresAt(Date(System.currentTimeMillis() + 60_000L))
+            .withExpiresAt(expiresAt)
         if (subject != null) {
             builder = builder.withSubject(subject)
         }
         if (tenantId != null) {
             builder = builder.withClaim("tenantId", tenantId)
         }
-        return builder.sign(Algorithm.HMAC256(config.secret))
+        return builder.sign(Algorithm.HMAC256(signingSecret))
     }
 
     private fun ApplicationTestBuilder.setupMeRoute() {
@@ -114,6 +116,38 @@ class AuthenticatedMemberTest {
         }
 
         assertEquals(HttpStatusCode.Unauthorized, response.status)
+    }
+
+    @Test
+    fun `期限が切れた正規署名のトークンは401`() = testApplication {
+        setupMeRoute()
+        val token = createToken(expiresAt = Date(0L))
+        val response = client.get("/me") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
+    }
+
+    @Test
+    fun `別シークレットで署名されたトークンは401`() = testApplication {
+        setupMeRoute()
+        val token = createToken(signingSecret = "fixture-other-secret")
+        val response = client.get("/me") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
+    }
+
+    @Test
+    fun `subjectが無いかUUIDでないトークンは401`() = testApplication {
+        setupMeRoute()
+        for (subject in listOf(null, "not-a-uuid")) {
+            val token = createToken(subject = subject)
+            val response = client.get("/me") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+            }
+            assertEquals(HttpStatusCode.Unauthorized, response.status)
+        }
     }
 
     @Test

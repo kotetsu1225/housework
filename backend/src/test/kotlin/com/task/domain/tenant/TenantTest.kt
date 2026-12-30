@@ -39,6 +39,11 @@ class TenantTest {
     }
 
     @Test
+    fun `FamilyNameは1文字であれば許容する`() {
+        assertEquals("家", FamilyName("家").value)
+    }
+
+    @Test
     fun `FamilyNameは255文字であれば許容する`() {
         val name = "あ".repeat(255)
 

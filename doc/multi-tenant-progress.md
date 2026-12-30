@@ -2,18 +2,18 @@
 
 [multi-tenant-handoff.md](multi-tenant-handoff.md) §6.4 に従い、**issue の着手時と完了時に必ず更新する**。コンテキストが切れた別のエージェントが、このファイルだけを見て再開できる粒度で書く。
 
-最終更新: 2026-10-10(コードとドキュメントの issue はすべて完了。残りは #69 apply の承認待ちと、人間と行う #67 #73)
+最終更新: 2026-12-30（#113 再監査・#82/#114 実行中）
 
 ## 現在の状態
 
-- フェーズ: **Wave 3 の終盤**。残りは #69 → #70(apply の承認待ち)、人間と行う #67(本番リハーサル)・#73(Pub/Sub 切り替え)
+- フェーズ: **#113 release 計画の Wave 0**。過去の MT コード統合と本番受入は別。#82/#114 baseline → #115/#118/#116 等の検証/実装へ進む。
 - 統合ブランチ: `feature/topic-multitenant`
-- 人間チェックポイント待ち: #69 の `terraform apply` の承認(plan は 5 件追加・変更 0・削除 0)
+- #69 は 2026-10-10 apply 実施済み（doc/gcp-setup.md §0、直後 plan 差分なし）。現在 state は未検証、再作成しない。#119 の採択構成は GCP + Supabase Free 東京、月額1,000円以内。実環境操作/課金変更/本番切替は別承認。
 - 作業体制(オーナー指示 2026-09-24): 親エージェントが具体的な指示を書き、安価なモデル(Sonnet)に実装させ、親が厳密にレビューする。数行で済む定型作業は親が直接書く
 
 ## ビルドと DB の決まり(全 issue 共通。必ず守る)
 
-- **ビルドは `cd backend && ./gradlew build`。** #36(2026-09-26 マージ)でコンパイル時の jOOQ 自動生成を止めたので、素の build は DB に触れない。#36 より前のブランチでは `-x generateJooq -x flywayMigrate` を付けること。
+- **ビルドは `cd backend && ./gradlew build`。** #36(2026-09-26 マージ)でコンパイル時の jOOQ 自動生成を止めたので、コンパイル/コード生成のための DB は不要。build が含む全テストは Testcontainers の PostgreSQL 17 / Pub/Sub emulator と Docker が必要。`./gradlew unitTest` は外部依存なし。#36 より前のブランチでは `-x generateJooq -x flywayMigrate` を付けること。
 - **ポート 5432 の `housework-db` には触らない。** shopping の V22〜V25 が適用済みで、shopping の作業データがある。
 - **マルチテナント作業の DB は `housework-mt-db`**(`postgres:17-alpine`、ホストのポート 5433、ユーザー `housework`、パスワード `housework_password`、ボリューム `housework_mt_data`)。issue ごとに DB を分ける(例 `createdb -U housework mt36_gen`)。Gradle の Flyway / jOOQ は #36 以降 `-PdbUrl=jdbc:postgresql://localhost:5433/<DB名>` で接続先を指定する。
 - コンテナが無ければ次で作り直せる:
@@ -32,9 +32,10 @@
 
 | issue | 担当 | ブランチ(worktree は `~/Desktop/housework-wt/mt-<番号>`) | 状況・次の一手 |
 |---|---|---|---|
-| #69 G0 | 親(人間と伴走) | `mt/69-gcp-foundation`(push 済み、PR 未作成) | plan は 5 件追加。**オーナーの承認後に apply → PR** |
+| #82 / #114 | 実装・レビュー | `hw/82-lint-and-node-modules` / `hw/114-ci-baseline` | #82 PR #128 で frontend 308/308・lint/build PASS を再現。#114 で backend unit/全test とCIを実行・記録する。本番未実施。 |
+| #70 G1 | 実装・レビュー | `mt/70-pubsub-terraform` を再利用 | #119 push契約対応。基盤PRの統合・planまで先行、staging applyは承認後 #124 で合同検証。 |
 
-## 完了(統合ブランチにマージ済み)
+## 過去のコード統合済み（本番稼働の証明ではない）
 
 | issue | PR | マージ日 | 備考 |
 |---|---|---|---|
@@ -76,7 +77,8 @@
 
 | 内容 | 誰の判断が必要か | 状態 |
 |---|---|---|
-| #69 の `terraform apply`(API 4 つの有効化と月 1,000 円の予算アラート) | オーナー | 承認待ち |
+| #69 の適用後 state の照合・予算の検証 | #119/#124 | 過去 apply は確認済み。実環境 state/現在費用を再確認、無承認で apply しない。 |
+| Qodana ライセンス | オーナー | PR #128 の Qodana Scan は Cloud が既存 token を拒否し scan 未実行（run 52684476039）。新規 CI の test 結果とは別。ライセンス/旧workflow の扱いを確認。 |
 | ~~#48 endpoint の他テナント衝突の扱い~~ | オーナー | **2026-10-10 に案 C(409 で断る)で決定・実装済み**(PR #107) |
 
 ## 互換パス(`database.withTransaction { }` / `withSession { }`)
@@ -85,7 +87,7 @@
 
 ## handoff の補正(キャッチアップで判明。詳細は `doc/multi-tenant-catchup.md` 5.4)
 
-- **本番の PostgreSQL は 17.7**(handoff §3 は 16 前提)。#41 の Testcontainers と #67 のリハーサルは `postgres:17` を使う。
+- **2026-09-19 時点の本番 PostgreSQL は 17.7**(2026-12-30 現在の状態は未確認、#67 でread-only棚卸し)。#41 の Testcontainers と #67 のリハーサルは `postgres:17` を使う。
 - **ローカル DB(`housework-db`)には shopping の V22〜V25 が適用済み**で、統合ブランチの V20〜V22 と衝突する。マルチテナント作業は専用コンテナで行う(上の「ビルドと DB の決まり」)。
 - **Flyway は起動時ではなく、最初に `DatabaseConfig.dataSource` に触れたときに走る**(lazy 初期化)。#37 で 2 本目のプールを作るときは、先にオーナー側の migration を済ませること。
 - 本番 DB の接続ユーザーは superuser(V21 の CREATE ROLE は通る)、`max_connections` は 100。
@@ -94,7 +96,7 @@
 
 ## 既存の問題(マルチテナント化の範囲外。起票済み)
 
-- **#82**: frontend に ESLint の設定ファイルが一度も存在せず、`npm run lint` は常に exit 2。frontend の issue は当面 `npm test` と `npm run build`(tsc を含む)で確認する。あわせて `frontend/node_modules` が 18,291 ファイル git に追跡されている。
+- **#82**: 旧ESLint設定欠落・追跡node_modules 18,291件を PR #128 で修正。frontendはclean npm ci / unit / lint / build を必須とする（GitHub CI確認とmerge状況はPRに従う）。
 - 起動には VAPID の鍵が必要(空だと `WebPushSenderImpl` が落ちる)。jar を直接起動して確認するときは使い捨ての鍵を渡す。
 
 ## 暫定の書き方(D 系で UseCase の Input に tenantId を足したとき)
@@ -132,5 +134,6 @@
 
 ## 次にやること(優先順)
 
-1. #69: オーナーの承認後に apply → `terraform plan` で差分なしを確認 → PR → #70(Pub/Sub の Terraform)
-2. 人間と一緒に: #67(本番リハーサル)、#73(Pub/Sub への切り替え)
+1. #82 → #114 で現行テストを green にし、テスト数・CI を記録。
+2. #115/#118/#116 など #113 の依存順に進める。#119 ADR、#70 基盤PRと #67 のread-only棚卸しは並行可。
+3. #123 の Supabase 互換/restore gate、#124 IaC/iAM、#125 Hosting、#126 承認済み本番切替、#127 承認済み旧環境廃止。

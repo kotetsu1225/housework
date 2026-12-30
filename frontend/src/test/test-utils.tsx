@@ -24,13 +24,6 @@ interface CustomRenderOptions extends Omit<RenderOptions, 'wrapper'> {
 }
 
 /**
- * 全プロバイダーをラップするコンポーネント
- */
-function AllProviders({ children }: { children: ReactNode }) {
-  return <AuthProvider>{children}</AuthProvider>
-}
-
-/**
  * プロバイダー付きrender関数
  *
  * AuthProviderをラップした状態でコンポーネントをレンダリング

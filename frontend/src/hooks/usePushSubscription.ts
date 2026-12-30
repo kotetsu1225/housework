@@ -30,6 +30,14 @@ type ServiceWorkerStateResult = {
   updated: boolean
 }
 
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  if (typeof error === 'object' && error !== null && 'message' in error &&
+      typeof error.message === 'string' && error.message) {
+    return error.message
+  }
+  return fallback
+}
+
 const isPushSupported = () =>
   'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 
@@ -246,12 +254,12 @@ export function usePushSubscription() {
       }))
 
       return true
-    } catch (err: any) {
+    } catch (err) {
       console.error('Push購読エラー:', err)
       setState((prev) => ({
         ...prev,
         isRegistering: false,
-        error: err.message || '購読に失敗しました',
+        error: getErrorMessage(err, '購読に失敗しました'),
       }))
       return false
     }
@@ -321,11 +329,11 @@ export function usePushSubscription() {
         hasCheckedPermissionAnswer: true,
       }))
       return true
-    } catch (err: any) {
+    } catch (err) {
       console.error('Push通知許可回答の保存に失敗しました:', err)
       setState((prev) => ({
         ...prev,
-        error: err.message || '回答の保存に失敗しました',
+        error: getErrorMessage(err, '回答の保存に失敗しました'),
       }))
       return false
     }

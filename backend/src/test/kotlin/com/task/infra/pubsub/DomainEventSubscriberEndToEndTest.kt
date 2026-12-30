@@ -29,6 +29,7 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.testcontainers.gcloud.PubSubEmulatorContainer
@@ -46,6 +47,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * 他のテストのメッセージが混ざらないよう、専用の topic / subscription 名を使う。
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Tag("integration")
 class DomainEventSubscriberEndToEndTest {
 
     private lateinit var container: PubSubEmulatorContainer

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /**
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.Test
  * - 名前の重複チェックはテナント内一意になる
  * ことを確認する。
  */
+@Tag("integration")
 class MemberUseCasesTenantTest {
 
     private val database = Database(PostgresTestDatabase.appDataSource)

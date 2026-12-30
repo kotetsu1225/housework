@@ -8,9 +8,11 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 /** API テストの土台(ApiTestApplication)が本物のルート・DI・テスト用 DB で動くことの確認 */
+@Tag("integration")
 class ApiHarnessSmokeTest {
 
     @AfterEach

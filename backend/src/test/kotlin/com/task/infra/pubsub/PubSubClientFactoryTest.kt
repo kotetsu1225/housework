@@ -10,6 +10,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.testcontainers.gcloud.PubSubEmulatorContainer
 import java.util.concurrent.CompletableFuture
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeUnit
  * 同じイメージ（gcr.io/google.com/cloudsdktool/google-cloud-cli:586.0.0-emulators）を
  * 使うことで、本番運用のエミュレータとの差異を減らす。
  */
+@Tag("integration")
 class PubSubClientFactoryTest {
 
     private lateinit var container: PubSubEmulatorContainer

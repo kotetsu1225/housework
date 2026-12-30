@@ -1,0 +1,41 @@
+name: Supabase offline rehearsal
+
+on:
+  pull_request:
+    paths:
+      - 'backend/db/manual/supabase/**'
+      - 'backend/db/migration/**'
+      - '.github/workflows/supabase-rehearsal-ci.yml'
+  push:
+    branches: [main, 'feature/topic-multitenant']
+    paths:
+      - 'backend/db/manual/supabase/**'
+      - 'backend/db/migration/**'
+      - '.github/workflows/supabase-rehearsal-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    container: postgres:17-bookworm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test runner
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3
+      - name: Unit tests (archive scope and readiness evidence)
+        working-directory: backend/db/manual/supabase
+        run: python3 -B test_plans.py
+      - name: PG17 synthetic archive restore and role verification
+        run: |
+          postgres --version
+          pg_dump --version
+          pg_restore --version
+          runuser -u postgres -- python3 -B backend/db/manual/supabase/test_rehearsal.py
+      - name: Final V25 synthetic restore, ledger and ACL baseline (requires actual #121 migration)
+        run: runuser -u postgres -- env HW_REHEARSAL_SCHEMA_VERSION=25 python3 -B backend/db/manual/supabase/test_rehearsal.py

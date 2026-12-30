@@ -128,6 +128,9 @@ run "paused_initial_topology" {
       google_storage_bucket.backup[0].uniform_bucket_level_access &&
       google_storage_bucket.backup[0].soft_delete_policy[0].retention_duration_seconds == 604800 &&
       google_storage_bucket_iam_member.backup_write[0].role == "roles/storage.objectCreator" &&
+      google_monitoring_alert_policy.backup_age[0].enabled == false &&
+      google_logging_metric.backup_success[0].name == "housework_backup_success" &&
+      google_logging_metric.outbox_publish_latency[0].name == "housework_outbox_publish_latency" &&
       google_billing_budget.monthly.amount[0].specified_amount[0].units == "500"
     )
     error_message = "Migration job isolation, private backup and advisory budget."

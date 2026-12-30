@@ -71,7 +71,7 @@ be measured by actual successful encrypted object/manifest timestamp; Scheduler
 API success does not prove backup. Validate producer and every filter in
 staging, verify PromQL absence/zero-count alert on successful manifest and check retention and
 egress. Monitor Supabase organization usage (DB >=350MB, egress >=3.5GB),
-rollout connection peak and latency, outbox commit-to-publish p95 15s.
+rollout connection peak and latency, outbox publish p95 15s. The latency distribution uses persisted event creation to committed publication as a conservative proxy (includes pre-commit transaction time). Test real alert delivery and distinguish no observations from successful fast publication.
 If >70% connections or 800 JPY aggregate projected, alert owner and investigate;
 >=1000 JPY projected stop new spend/deploy and obtain owner decision.
 
@@ -92,8 +92,8 @@ state, bucket, subscriptions, or secrets to rollback.
 
 Pricing recheck: [Google Observability pricing](https://cloud.google.com/products/observability/pricing)
 announces metric alert-policy charges from 2027-09-01 ($0.35 per metric
-reference/month plus result-point charges). Rebudget before that date: six
-metric policy references alone cost $2.10 (~370 JPY at ADR FX/tax buffer);
+reference/month plus result-point charges). Rebudget before that date: seven
+metric policy references alone cost $2.45 (~431 JPY at ADR FX/tax buffer);
 log-match policies currently excluded from this future metric-reference charge.
 Keep single-Housework project resource filters and 5-minute backup query,
 no per-tenant metric cardinality.

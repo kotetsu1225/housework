@@ -143,3 +143,44 @@ resource "google_monitoring_alert_policy" "backup_age" {
   }
   depends_on = [google_logging_metric.backup_success]
 }
+
+resource "google_logging_metric" "outbox_publish_latency" {
+  count       = var.enable_runtime ? 1 : 0
+  name        = "housework_outbox_publish_latency"
+  description = "Committed outbox publish latency seconds (from persisted event creation; conservative commit-to-publish proxy)"
+  filter      = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"housework-relay\" AND jsonPayload.metric=\"outbox_publish_latency_seconds\""
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "DISTRIBUTION"
+    unit        = "s"
+  }
+  value_extractor = "EXTRACT(jsonPayload.value)"
+  bucket_options {
+    explicit_buckets {
+      bounds = [1, 5, 10, 14, 15, 16, 30, 60, 120, 300]
+    }
+  }
+  depends_on = [google_project_service.this]
+}
+
+resource "google_monitoring_alert_policy" "outbox_latency" {
+  count                 = var.enable_runtime ? 1 : 0
+  display_name          = "Housework outbox publication p95 > 15s"
+  combiner              = "OR"
+  notification_channels = var.alert_channel_ids
+  conditions {
+    display_name = "p95 > 15 seconds"
+    condition_threshold {
+      filter          = "metric.type = \"logging.googleapis.com/user/housework_outbox_publish_latency\" AND resource.type = \"cloud_run_revision\" AND resource.labels.service_name = \"housework-relay\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 15
+      duration        = "60s"
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_PERCENTILE_95"
+      }
+      trigger { count = 1 }
+    }
+  }
+  depends_on = [google_logging_metric.outbox_publish_latency]
+}

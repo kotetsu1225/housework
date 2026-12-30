@@ -2,11 +2,11 @@
  * 正常系: 画面遷移（下タブ・戻る）
  */
 import { test, expect } from '@playwright/test'
-import { setupMember, useSession } from '../helpers'
+import { setupFamily, useSession } from '../helpers'
 
 test.describe('正常系 / ナビゲーション', () => {
   test('N-NAV-1 下タブでホーム／タスク／メンバーを行き来できる', async ({ page, request }) => {
-    const me = await setupMember(request, { prefix: 'nav' })
+    const me = await setupFamily(request, { prefix: 'nav' })
     await useSession(page, me)
     await page.goto('/')
     const nav = page.getByRole('navigation', { name: 'メイン' })
@@ -25,7 +25,7 @@ test.describe('正常系 / ナビゲーション', () => {
   })
 
   test('N-NAV-2 詳細ページの戻るボタンで一覧に戻る', async ({ page, request }) => {
-    const me = await setupMember(request, { prefix: 'back' })
+    const me = await setupFamily(request, { prefix: 'back' })
     await useSession(page, me)
     await page.goto('/members')
     await page.getByRole('button', { name: `${me.name}の詳細を見る` }).click()

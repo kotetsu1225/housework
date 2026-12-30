@@ -2,13 +2,13 @@
  * 正常系: ホーム（今日のタスクの表示・開始・完了・担当者・明日・完了履歴）
  */
 import { test, expect } from '@playwright/test'
-import { setupMember, useSession, createTask, uniq, todayJst, sectionBox, type TestMember } from '../helpers'
+import { setupFamily, setupFamilyMember, useSession, createTask, uniq, todayJst, sectionBox, type TestMember } from '../helpers'
 
 test.describe('正常系 / ホーム', () => {
   let me: TestMember
 
   test.beforeEach(async ({ page, request }) => {
-    me = await setupMember(request, { prefix: 'home' })
+    me = await setupFamily(request, { prefix: 'home' })
     await useSession(page, me)
   })
 
@@ -80,7 +80,7 @@ test.describe('正常系 / ホーム', () => {
   })
 
   test('N-HOME-4 担当者を選んでから開始すると、選んだメンバーが担当として表示される', async ({ page, request }) => {
-    const partner = await setupMember(request, { prefix: 'ptn', role: 'MOTHER' })
+    const partner = await setupFamilyMember(request, me, { prefix: 'ptn', role: 'MOTHER' })
     const name = uniq('料理')
     await createTask(request, me, { name, point: 20 })
 

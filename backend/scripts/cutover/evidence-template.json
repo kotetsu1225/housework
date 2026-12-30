@@ -1,0 +1,224 @@
+{
+  "phase": "preflight",
+  "release": {
+    "sha": null,
+    "ci_sha": null,
+    "image_digest": null,
+    "plan_sha256": null,
+    "backend_unit_tests": null,
+    "backend_all_tests": null,
+    "frontend_unit_tests": null,
+    "playwright_tests": null,
+    "test_failures": null,
+    "test_errors": null,
+    "test_skips": null,
+    "runtime_high_critical": null
+  },
+  "source": {
+    "flyway_version": null,
+    "pg_major": null,
+    "dummy_email_count": null,
+    "invalid_email_count": null,
+    "orphan_count": null
+  },
+  "target": {
+    "pg_major": null,
+    "expected_flyway_version": null,
+    "actual_flyway_version": null,
+    "housework_rls_tables": null,
+    "null_tenant_rows": null,
+    "orphan_rows": null,
+    "flyway_history_app_grants": null,
+    "source_content_match": null,
+    "restored_archive_sha256": null
+  },
+  "budget": {
+    "base_monthly_jpy": null,
+    "high_case_monthly_jpy": null,
+    "projected_db_90d_mb": null,
+    "monthly_egress_gb": null,
+    "planned_peak_connections": null,
+    "measured_connection_limit": null
+  },
+  "recovery": {
+    "rehearsed_restore_minutes": null,
+    "latest_restorable_backup_age_hours": null,
+    "planned_downtime_minutes": null,
+    "cutover_rpo_minutes": null,
+    "old_environment_retention_days": null
+  },
+  "freeze": {
+    "active_writers": null,
+    "pending": null,
+    "published_uncompleted": null,
+    "failed_uncompleted": null,
+    "dlq_unresolved": null,
+    "snapshot_a_sha256": null,
+    "snapshot_b_sha256": null
+  },
+  "dump": {
+    "archive_sha256": null,
+    "encrypted_sha256": null
+  },
+  "checks": {
+    "release_ci_all_jobs_same_sha": {
+      "pass": false,
+      "evidence": ""
+    },
+    "e2e_real_app_and_ui_audit": {
+      "pass": false,
+      "evidence": ""
+    },
+    "security_advisories_rechecked": {
+      "pass": false,
+      "evidence": ""
+    },
+    "terraform_reviewed_plan_no_unexpected_destroy": {
+      "pass": false,
+      "evidence": ""
+    },
+    "railway_readonly_inventory_approved": {
+      "pass": false,
+      "evidence": ""
+    },
+    "existing_email_login_remediation": {
+      "pass": false,
+      "evidence": ""
+    },
+    "supabase_tokyo_free_rehearsal_v25": {
+      "pass": false,
+      "evidence": ""
+    },
+    "supabase_role_tls_rls_data_api_negative": {
+      "pass": false,
+      "evidence": ""
+    },
+    "encrypted_backup_restore_rehearsal": {
+      "pass": false,
+      "evidence": ""
+    },
+    "staging_cloud_run_iam_push_dlq": {
+      "pass": false,
+      "evidence": ""
+    },
+    "staging_tasks_fallback_scheduler_v25": {
+      "pass": false,
+      "evidence": ""
+    },
+    "staging_dns_tls_pwa_vapid": {
+      "pass": false,
+      "evidence": ""
+    },
+    "monitor_and_budget_alerts_tested": {
+      "pass": false,
+      "evidence": ""
+    },
+    "old_direct_write_paths_fence_rehearsed": {
+      "pass": false,
+      "evidence": ""
+    },
+    "rollback_preserves_new_writes_rehearsed": {
+      "pass": false,
+      "evidence": ""
+    },
+    "private_evidence_and_credentials_reviewed": {
+      "pass": false,
+      "evidence": ""
+    },
+    "maintenance_and_all_old_writers_fenced": {
+      "pass": false,
+      "evidence": ""
+    },
+    "inflight_transactions_drained": {
+      "pass": false,
+      "evidence": ""
+    },
+    "outbox_queue_dlq_reconciled_readonly": {
+      "pass": false,
+      "evidence": ""
+    },
+    "source_inventory_stable": {
+      "pass": false,
+      "evidence": ""
+    },
+    "final_dump_archive_checked_encrypted": {
+      "pass": false,
+      "evidence": ""
+    },
+    "old_revision_dns_snapshot_saved": {
+      "pass": false,
+      "evidence": ""
+    },
+    "target_restore_exact_archive_and_source_counts": {
+      "pass": false,
+      "evidence": ""
+    },
+    "target_migration_validate_v25": {
+      "pass": false,
+      "evidence": ""
+    },
+    "target_effective_grants_rls_12_tables": {
+      "pass": false,
+      "evidence": ""
+    },
+    "target_existing_login_old_jwt_denied": {
+      "pass": false,
+      "evidence": ""
+    },
+    "target_synthetic_api_e2e_worker_outbox": {
+      "pass": false,
+      "evidence": ""
+    },
+    "target_notifications_no_real_test_recipient": {
+      "pass": false,
+      "evidence": ""
+    },
+    "old_source_still_fenced": {
+      "pass": false,
+      "evidence": ""
+    },
+    "dns_tls_pwa_maintenance_and_rollback_ready": {
+      "pass": false,
+      "evidence": ""
+    },
+    "production_dns_tls_api_pwa_verified": {
+      "pass": false,
+      "evidence": ""
+    },
+    "new_writes_only_target_proven": {
+      "pass": false,
+      "evidence": ""
+    },
+    "next_daily_jobs_and_reminder_observed": {
+      "pass": false,
+      "evidence": ""
+    },
+    "push_dlq_outbox_latency_and_errors_reviewed": {
+      "pass": false,
+      "evidence": ""
+    },
+    "first_new_backup_restore_verified": {
+      "pass": false,
+      "evidence": ""
+    },
+    "billing_and_capacity_reviewed": {
+      "pass": false,
+      "evidence": ""
+    },
+    "old_services_retained_and_no_new_old_writes": {
+      "pass": false,
+      "evidence": ""
+    }
+  },
+  "approvals": {
+    "owner_maintenance_and_old_write_stop": "",
+    "owner_final_dump_encrypt_store_transfer": "",
+    "owner_target_restore_migration": "",
+    "owner_private_target_smoke": "",
+    "owner_main_release_merge": "",
+    "owner_dns_hosting_switch": "",
+    "owner_resume_public_writes": "",
+    "owner_security_exception": "",
+    "owner_budget_buffer_exception": ""
+  }
+}

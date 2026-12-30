@@ -121,3 +121,13 @@ variable "enable_http_services" {
   type        = bool
   default     = false
 }
+
+variable "api_allowed_origins" {
+  description = "Exact HTTPS Firebase Hosting preview/custom origins; API only, no wildcard."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for origin in var.api_allowed_origins : can(regex("^https://[a-zA-Z0-9.-]+(:[0-9]+)?$", origin)) && !strcontains(origin, "*")])
+    error_message = "Use exact HTTPS origin host with no wildcard/path/query."
+  }
+}

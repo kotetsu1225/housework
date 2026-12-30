@@ -25,3 +25,5 @@ billing_account = "000000-000000-000000"
 # alert_channel_ids = [] # verified existing channels, no email addresses.
 # secret_refs = { JWT_SECRET = { secret_id = "<secret-ID>", version = "1" } }
 # Register *every* required secret referenced in runtime.tf separately; never insert secret bodies.
+
+# api_allowed_origins = ["https://<verified-hosting-preview-host>"] # exact origin; production custom domain after DNS verification

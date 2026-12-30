@@ -48,7 +48,7 @@ inventory remains unverified (do not infer historical #69 apply is current).
    private workers /health via permitted service route, no unauthorized
    invocation, wrong issuer/audience rejection, no unrelated-secret access,
    no IAM service-account key. Confirm public API JWT and worker path 404
-   boundaries. Firebase Hosting can route only API; direct API run.app remains
+   boundaries. Configure `api_allowed_origins` exact HTTPS Hosting origin(s), no wildcard. Staging preview host can differ; capture the actual approved preview origin and redeploy only API configuration before CORS/OPTIONS tests. Firebase Hosting can route only API; direct API run.app remains
    JWT protected. Cloud Scheduler, Tasks and Pub/Sub in the same project can
    reach internal ingress by the default run.app URL ([Google docs](https://docs.cloud.google.com/run/docs/securing/ingress)).
 5. Confirm legacy publisher/pull stopped and backlog/DLQ reconciliation;

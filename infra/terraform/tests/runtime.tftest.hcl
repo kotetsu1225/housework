@@ -41,6 +41,7 @@ variables {
   db_backend_connection_limit = 40
   enable_runtime              = true
   enable_http_services        = true
+  api_allowed_origins         = ["https://housework-synthetic-test.web.app"]
   backend_image               = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   backup_image                = "asia-northeast1-docker.pkg.dev/housework-synthetic-test/housework/backup@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   backup_bucket_name          = "housework-synthetic-test-backup"
@@ -189,4 +190,13 @@ run "pre_migration_phase" {
     )
     error_message = "Migration job can be created and executed before HTTP rollout."
   }
+}
+
+
+run "reject_missing_api_origins" {
+  command = plan
+  variables {
+    api_allowed_origins = []
+  }
+  expect_failures = [terraform_data.runtime_guard[0]]
 }

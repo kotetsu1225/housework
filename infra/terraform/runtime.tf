@@ -24,6 +24,10 @@ resource "terraform_data" "runtime_guard" {
   count = 1
   lifecycle {
     precondition {
+      condition     = !var.enable_http_services || length(var.api_allowed_origins) > 0
+      error_message = "HTTP rollout requires explicit HTTPS CORS allowlist."
+    }
+    precondition {
       condition     = var.enable_runtime || (!var.enable_http_services && !var.enable_schedule && !var.enable_backup_schedule && !var.enable_push && !var.retire_legacy_subscriber)
       error_message = "Cannot switch push, schedules, or retire legacy IAM without runtime topology."
     }
@@ -197,6 +201,7 @@ resource "google_cloud_run_v2_service" "api" {
           contains(["api", "scheduler"], each.key) ? { MAIL_PROVIDER = var.mail_provider, SMTP_HOST = var.smtp_host, SMTP_PORT = "587", SMTP_USE_STARTTLS = "true", SMTP_STARTTLS_REQUIRED = "true" } : {},
           each.key == "relay" ? { PUBSUB_ENABLED = "true", PUBSUB_PROJECT_ID = var.project_id, DB_BACKEND_CONNECTION_LIMIT = tostring(var.db_backend_connection_limit) } : {},
           each.key == "api" ? {
+            CORS_ALLOWED_ORIGINS      = join(",", var.api_allowed_origins)
             OUTBOX_TASK_QUEUE         = "projects/${var.project_id}/locations/${var.region}/queues/housework-outbox-relay"
             OUTBOX_RELAY_URI          = google_cloud_run_v2_service.runtime["relay"].uri
             OUTBOX_TASK_INVOKER_EMAIL = google_service_account.runtime["tasks-invoke"].email

@@ -1,0 +1,55 @@
+# Dedicated throwaway PostgreSQL and real Ktor. No user DB/service reuse.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: housework_e2e
+      POSTGRES_PASSWORD: housework_e2e_owner_password
+      POSTGRES_DB: housework_e2e
+      TZ: Asia/Tokyo
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U housework_e2e -d housework_e2e"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    image: eclipse-temurin:21-jre
+    working_dir: /app
+    command: ["java", "-Duser.timezone=Asia/Tokyo", "-jar", "/app/app.jar"]
+    ports:
+      - "127.0.0.1:18080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ${E2E_JAR:?set by run-fixture.sh}
+        target: /app/app.jar
+        read_only: true
+      # DatabaseConfig legacy runtime resolves migrations at /app/db/migration.
+      # Mount the actual migration source read-only, matching deployment layout.
+      - type: bind
+        source: ../../backend/db
+        target: /app/db
+        read_only: true
+    environment:
+      JDBC_DATABASE_URL: jdbc:postgresql://postgres:5432/housework_e2e
+      PGUSER: housework_e2e
+      PGPASSWORD: housework_e2e_owner_password
+      APP_PGUSER: housework_app
+      APP_PGPASSWORD: housework_e2e_app_password
+      APP_RUNTIME_MODE: legacy
+      PORT: "8080"
+      TZ: Asia/Tokyo
+      JWT_SECRET: housework-e2e-only-never-production-signing-key-2026
+      MAIL_PROVIDER: logging
+      PUBSUB_ENABLED: "false"
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:13000
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:?set by run-fixture.sh}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:?set by run-fixture.sh}
+      VAPID_SUBJECT: mailto:e2e-only@example.invalid

@@ -151,9 +151,14 @@ for role in scheduler relay events; do
       assert_http "$worker" 18081 POST /internal/jobs/outbox-relay 404 ;;
     relay)
       assert_http "$worker" 18081 POST /internal/jobs/daily-generation 404
+      assert_http "$worker" 18081 POST /internal/events/pubsub 404
       # Empty synthetic outbox => successful bounded fallback, no Publisher/network access.
       assert_http "$worker" 18081 POST /internal/jobs/outbox-relay 204 ;;
-    events) assert_http "$worker" 18081 POST /internal/jobs/daily-generation 404 ;;
+    events)
+      assert_http "$worker" 18081 POST /internal/jobs/daily-generation 404
+      assert_http "$worker" 18081 POST /internal/jobs/outbox-relay 404
+      # Actual callback and Guice binding; an empty push is invalid and must not ACK.
+      assert_http "$worker" 18081 POST /internal/events/pubsub 400 ;;
   esac
   stop_gracefully "$worker"
 done

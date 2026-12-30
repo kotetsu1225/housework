@@ -7,12 +7,13 @@ export default defineConfig({
     port: 3000,
     proxy: {
       '/api': {
-        target: 'http://localhost:8080',
+        target: process.env.E2E_BACKEND_URL ?? 'http://localhost:8080',
         changeOrigin: true,
       },
     },
   },
   test: {
+    include: ['src/**/*.{test,spec}.{ts,tsx,js,jsx}'],
     globals: true,
     environment: 'jsdom',
     setupFiles: './src/test/setup.ts',
